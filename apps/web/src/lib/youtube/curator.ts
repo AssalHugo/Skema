@@ -81,7 +81,8 @@ export async function upsertCacheRows(rows: CacheRow[]): Promise<void> {
           language: sql`excluded.language`,
           durationSec: sql`excluded.duration_sec`,
           isShort: sql`excluded.is_short`,
-          isEmbeddable: sql`excluded.is_embeddable`,
+          // Une vidéo refusée par le lecteur (`markVideoUnplayable`) le reste jusqu'à la purge à 30 jours.
+          isEmbeddable: sql`excluded.is_embeddable and ${youtubeVideosCache.playerBlockedAt} is null`,
           viewCount: sql`excluded.view_count`,
           // Une vidéo d'une chaîne suivie reste « channel » même si une recherche la retrouve.
           source: sql`case when ${youtubeVideosCache.source} = 'channel' then 'channel' else excluded.source end`,
@@ -370,5 +371,5 @@ export async function recheckEpisodeVideos(): Promise<{ checked: number; disable
 
 /** Marque une vidéo non intégrable après une erreur du lecteur (codes 100, 101, 150). */
 export async function markVideoUnplayable(videoId: string): Promise<void> {
-  await getDb().update(youtubeVideosCache).set({ isEmbeddable: false }).where(eq(youtubeVideosCache.videoId, videoId));
+  await getDb().update(youtubeVideosCache).set({ isEmbeddable: false, playerBlockedAt: new Date() }).where(eq(youtubeVideosCache.videoId, videoId));
 }

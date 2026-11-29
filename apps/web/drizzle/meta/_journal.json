@@ -36,6 +36,13 @@
       "when": 1795964083061,
       "tag": "0004_youtube_curation",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795967738992,
+      "tag": "0005_youtube_player_blocked",
+      "breakpoints": true
     }
   ]
 }

@@ -76,20 +76,43 @@ interface Analysis {
   tokens: { input: number; output: number; thinking: number };
 }
 
+/**
+ * Fin d'une curation sans nouvel extrait (aucun résultat, tâche désactivée ou en
+ * échec). Un extrait passé en « pending » par `/regenerate` ne redevient prêt
+ * que s'il l'était avant la relance : un extrait désactivé (vidéo supprimée ou
+ * non intégrable) reste en échec au lieu de revenir dans le feed.
+ */
+async function releaseYoutubeEpisode(conceptId: string, previousStatus: "ready" | "failed" | undefined, error: string) {
+  const becomesReady =
+    previousStatus === "ready"
+      ? sql`(${episodes.status} = 'ready' or (${episodes.status} = 'pending' and ${episodes.youtubeVideoId} is not null))`
+      : sql`${episodes.status} = 'ready'`;
+  await getDb()
+    .update(episodes)
+    .set({
+      status: sql`case when ${becomesReady} then 'ready'::episode_status else 'failed'::episode_status end`,
+      error: sql`case when ${becomesReady} then null else ${error} end`,
+    })
+    .where(and(eq(episodes.conceptId, conceptId), youtubeEpisode));
+}
+
 export const curateYoutube = schemaTask({
   id: "curate-youtube",
   schema: z.object({
     conceptId: z.uuid(),
     /** Relance la curation d'un concept qui a déjà un extrait. */
     force: z.boolean().optional(),
+    /** Statut de l'extrait avant son passage en « pending » par `/regenerate`. */
+    previousStatus: z.enum(["ready", "failed"]).optional(),
   }),
   queue: { name: "curate-youtube", concurrencyLimit: 3 },
   maxDuration: 600,
   // Chaque essai refait les analyses agentiques (0,04 à 0,07 $ chacune) : un seul nouvel essai.
   retry: { maxAttempts: 2 },
-  run: async ({ conceptId, force }) => {
+  run: async ({ conceptId, force, previousStatus }) => {
     if (!process.env.YOUTUBE_API_KEY) {
       logger.info("YOUTUBE_API_KEY absente : moteur 1 désactivé", { conceptId });
+      if (force) await releaseYoutubeEpisode(conceptId, previousStatus, "Moteur YouTube désactivé (YOUTUBE_API_KEY absente)");
       return { conceptId, skipped: true as const, reason: "no-api-key" };
     }
     const env = youtubeEnv();
@@ -102,6 +125,7 @@ export const curateYoutube = schemaTask({
       .where(eq(concepts.id, conceptId));
     if (!row) {
       logger.warn("Concept introuvable (supprimé ?)", { conceptId });
+      if (force) await releaseYoutubeEpisode(conceptId, previousStatus, "Concept introuvable");
       return { conceptId, skipped: true as const, reason: "no-concept" };
     }
     const { concept, chapter, course } = row;
@@ -216,13 +240,8 @@ export const curateYoutube = schemaTask({
 
     if (!accepted) {
       logger.info("Aucun extrait YouTube retenu", { conceptId, candidates: ranked.length, picked: picked.length, search });
-      if (existing) {
-        // Relance sans meilleur résultat : l'ancien extrait reste en place.
-        await db
-          .update(episodes)
-          .set({ status: existing.youtubeVideoId ? "ready" : "failed", error: existing.youtubeVideoId ? null : "Aucun extrait YouTube pertinent" })
-          .where(eq(episodes.id, existing.id));
-      }
+      // Relance sans meilleur résultat : l'ancien extrait reste en place s'il était prêt.
+      if (existing) await releaseYoutubeEpisode(conceptId, previousStatus, "Aucun extrait YouTube pertinent");
       return { conceptId, found: false as const, costUsd, metrics };
     }
 
@@ -267,13 +286,7 @@ export const curateYoutube = schemaTask({
   },
   onFailure: async ({ payload, error }) => {
     // Un extrait déjà prêt n'est pas perdu parce que sa relance a échoué.
-    await getDb()
-      .update(episodes)
-      .set({
-        status: sql`case when ${episodes.youtubeVideoId} is not null then 'ready'::episode_status else 'failed'::episode_status end`,
-        error: errorMessage(error),
-      })
-      .where(and(eq(episodes.conceptId, payload.conceptId), youtubeEpisode));
+    await releaseYoutubeEpisode(payload.conceptId, payload.previousStatus, errorMessage(error));
   },
 });
 

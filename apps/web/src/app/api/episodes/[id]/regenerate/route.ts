@@ -31,7 +31,12 @@ export async function POST(_request: Request, ctx: RouteContext<"/api/episodes/[
       const handle =
         episode.engineType === "generated"
           ? await tasks.trigger<typeof generateEpisode>("generate-episode", payload, options)
-          : await tasks.trigger<typeof curateYoutube>("curate-youtube", payload, options);
+          : await tasks.trigger<typeof curateYoutube>(
+              "curate-youtube",
+              // Statut d'avant le « pending » : un extrait désactivé ne redevient pas prêt si la relance échoue.
+              { ...payload, previousStatus: episode.status === "ready" ? "ready" : "failed" },
+              options,
+            );
       return Response.json({ episodeId: id, status: "pending", runId: handle.id }, { status: 202 });
     } catch (err) {
       console.error("[regenerate] déclenchement Trigger.dev impossible", err);

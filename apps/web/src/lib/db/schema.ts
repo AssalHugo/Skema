@@ -267,6 +267,11 @@ export const youtubeVideosCache = pgTable(
     durationSec: integer("duration_sec").notNull(),
     isShort: boolean("is_short").notNull(),
     isEmbeddable: boolean("is_embeddable").notNull(),
+    /**
+     * Lecteur IFrame en erreur définitive (100, 101, 150) : la vidéo reste non
+     * intégrable même si `videos.list` la dit `embeddable` au rafraîchissement suivant.
+     */
+    playerBlockedAt: timestamp("player_blocked_at", { withTimezone: true }),
     viewCount: bigint("view_count", { mode: "number" }).default(0),
     fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

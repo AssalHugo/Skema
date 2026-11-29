@@ -85,7 +85,7 @@ feed : 2 capsules générées : 1 extrait (FEED_GENERATED_PER_YOUTUBE), l'extrai
 - **Contrôle** : `/courses/<id>` liste les extraits par chapitre ; `/episodes/<id>` montre l'extrait, son quiz et la trace (termes, candidats, `search.list` utilisé ou non, analyses avec latence, tokens et coût) ; « Relancer la curation » (`/api/episodes/<id>/regenerate`). Quota : lignes `ai_usage` `provider = youtube` (`metadata.quotaUnits`), tâches `youtube.refresh`, `youtube.search`, `youtube.recheck`.
 - **Démo** : `/demo` contient l'extrait de S.1 (`Ul9W-CvCRYA`, 742 → 824 s) en 3e position.
 - **Sans `YOUTUBE_API_KEY`** : `curate-youtube` s'arrête sans erreur, le feed reste 100 % généré.
-- Migration : `pnpm db:migrate` applique `0004_youtube_curation.sql` (table `youtube_channels`, colonnes `channel_title`, `description`, `tags`, `published_at`, `source` du cache, index unique `episodes_youtube_concept_uq`).
+- Migration : `pnpm db:migrate` applique `0004_youtube_curation.sql` (table `youtube_channels`, colonnes `channel_title`, `description`, `tags`, `published_at`, `source` du cache, index unique `episodes_youtube_concept_uq`) puis `0005_youtube_player_blocked.sql` (colonne `player_blocked_at` : une vidéo refusée par le lecteur reste non intégrable malgré les rafraîchissements).
 
 ### Phase 4 — critères de fin
 
