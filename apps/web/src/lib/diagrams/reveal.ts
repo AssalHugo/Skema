@@ -2,9 +2,11 @@
  * Instants d'apparition des éléments d'un schéma généré, calculés côté serveur
  * à partir de l'horodatage de la voix-off (jamais laissés au LLM) :
  * - un nœud apparaît quand son libellé est prononcé dans l'une des scènes qui
- *   montrent le schéma (première occurrence) ;
- * - repli déterministe sinon : répartition uniforme sur la première scène du
- *   schéma, dans l'ordre des `nodes`, monotone par rapport aux nœuds placés ;
+ *   montrent le schéma (première occurrence ; repli sans parenthèses ou par mot
+ *   distinctif dans la scène qui le cadre) ;
+ * - repli déterministe sinon : ancrage sur la scène `focusNodeId` éventuelle,
+ *   puis interpolation uniforme entre les voisins déjà placés (monotone, sans
+ *   empilement sur un même instant) ;
  * - un lien apparaît avec le dernier de ses deux nœuds.
  * Module pur.
  */
@@ -15,12 +17,36 @@ import { edgeKey } from "./text";
 /** L'élément apparaît un peu avant le mot (le temps que l'œil le trouve). */
 export const REVEAL_LEAD_MS = 150;
 
+const STOPWORDS = new Set([
+  "phase",
+  "etape",
+  "cycle",
+  "voie",
+  "cellule",
+  "cellules",
+  "proteine",
+  "proteines",
+  "recepteur",
+  "recepteurs",
+  "facteur",
+  "systeme",
+  "niveau",
+  "entre",
+  "vers",
+  "dans",
+  "pour",
+  "avec",
+  "sans",
+]);
+
 export interface RevealScene {
   startMs: number;
   endMs: number;
   /** Mots de la scène dans `wordTimings` : [startWord, endWord[. */
   startWord: number;
   endWord: number;
+  /** Nœud éventuellement cadré par cette scène (sert d'ancre de secours). */
+  focusNodeId?: string;
 }
 
 /** Forme comparable d'un mot : minuscules, sans accents, élision ni ponctuation. */
@@ -59,6 +85,25 @@ export function findTokens(words: readonly string[], tokens: readonly string[], 
   return -1;
 }
 
+function searchInScenes(
+  scenes: readonly RevealScene[],
+  flat: readonly { token: string; word: number }[],
+  tokens: readonly string[],
+  wordTimings: readonly WordTimestamp[],
+  want: readonly string[],
+): number | null {
+  if (!want.length) return null;
+  for (const s of scenes) {
+    const from = flat.findIndex((f) => f.word >= s.startWord);
+    if (from < 0) continue;
+    let to = flat.findIndex((f) => f.word >= s.endWord);
+    if (to < 0) to = flat.length;
+    const at = findTokens(tokens, want, from, to);
+    if (at >= 0) return Math.max(s.startMs, wordTimings[flat[at].word].startMs - REVEAL_LEAD_MS);
+  }
+  return null;
+}
+
 /**
  * `scenes` : les scènes qui montrent ce schéma, dans l'ordre de la capsule
  * (au moins une). Renvoie les instants (ms) de chaque nœud et de chaque lien.
@@ -70,39 +115,82 @@ export function computeReveal(
 ): GeneratedDiagram["reveal"] {
   const first = scenes[0];
   if (!first) throw new Error("computeReveal : aucune scène ne montre ce schéma");
-  // Sous-mots du dernier mot fléché (« ATP-synthase ») : un mot affiché peut en porter plusieurs.
+  const last = scenes.at(-1)!;
   const flat: { token: string; word: number }[] = [];
   wordTimings.forEach((w, i) => {
     for (const t of labelTokens(w.word)) flat.push({ token: t, word: i });
   });
   const tokens = flat.map((f) => f.token);
 
+  // 1. Recherche dans la voix-off : libellé complet, puis sans parenthèses, puis mot distinctif.
   const found: (number | null)[] = spec.nodes.map((n) => {
-    const want = labelTokens(n.label);
-    for (const s of scenes) {
-      const from = flat.findIndex((f) => f.word >= s.startWord);
-      if (from < 0) continue;
-      let to = flat.findIndex((f) => f.word >= s.endWord);
-      if (to < 0) to = flat.length;
-      const at = findTokens(tokens, want, from, to);
-      if (at >= 0) return Math.max(s.startMs, wordTimings[flat[at].word].startMs - REVEAL_LEAD_MS);
+    const exact = searchInScenes(scenes, flat, tokens, wordTimings, labelTokens(n.label));
+    if (exact !== null) return exact;
+
+    const stripped = n.label.replace(/\([^)]*\)/g, " ").trim();
+    if (stripped && stripped !== n.label) {
+      const noParen = searchInScenes(scenes, flat, tokens, wordTimings, labelTokens(stripped));
+      if (noParen !== null) return noParen;
+    }
+
+    const distinctive = labelTokens(stripped || n.label)
+      .filter((t) => t.length >= 5 && !STOPWORDS.has(t))
+      .sort((a, b) => b.length - a.length);
+    for (const kw of distinctive) {
+      const focusScenes = scenes.filter((s) => s.focusNodeId === n.id);
+      const hit = searchInScenes(focusScenes.length ? focusScenes : scenes, flat, tokens, wordTimings, [kw]);
+      if (hit !== null) return hit;
     }
     return null;
   });
 
-  // Repli : les nœuds non retrouvés sont répartis uniformément sur la première scène,
-  // bornés par les nœuds voisins déjà placés pour rester dans l'ordre de `nodes`.
-  const missing = found.flatMap((t, i) => (t === null ? [i] : []));
-  const span = Math.max(0, first.endMs - first.startMs);
+  // 2. Ancre de secours : si un nœud manquant est le `focusNodeId` d'une scène, on le cale au début de cette scène
+  //    à condition que cela préserve la monotonie vis-à-vis des nœuds déjà trouvés.
   const times = [...found];
-  missing.forEach((i, k) => {
-    let t = first.startMs + (span * k) / missing.length;
-    const lower = Math.max(first.startMs, ...times.slice(0, i).filter((x): x is number => x !== null));
-    const nextPlaced = found.slice(i + 1).find((x): x is number => x !== null);
-    t = Math.max(t, lower);
-    if (nextPlaced !== undefined && nextPlaced >= lower) t = Math.min(t, nextPlaced);
-    times[i] = Math.round(t);
+  spec.nodes.forEach((n, i) => {
+    if (times[i] !== null) return;
+    const focusScene = scenes.find((s) => s.focusNodeId === n.id);
+    if (!focusScene) return;
+    const prevMax = Math.max(first.startMs, ...times.slice(0, i).filter((x): x is number => x !== null));
+    const nextMin = times.slice(i + 1).find((x): x is number => x !== null);
+    if (focusScene.startMs >= prevMax && (nextMin === undefined || focusScene.startMs <= nextMin)) {
+      times[i] = Math.round(focusScene.startMs);
+    }
   });
+
+  // 3. Repli par plages contiguës de nœuds non placés : interpolation uniforme entre
+  //    l'ancre précédente et l'ancre suivante (évite tout écrasement sur un même instant).
+  const totalEnd = scenes.length > 1 ? last.endMs : first.endMs;
+  let idx = 0;
+  while (idx < times.length) {
+    if (times[idx] !== null) {
+      idx++;
+      continue;
+    }
+    const runStart = idx;
+    while (idx < times.length && times[idx] === null) idx++;
+    const runEnd = idx - 1;
+    const count = runEnd - runStart + 1;
+
+    const prevTime = runStart > 0 ? times[runStart - 1] : null;
+    const nextTime = idx < times.length ? times[idx] : null;
+    const lo = prevTime ?? first.startMs;
+    const hi = nextTime !== null ? Math.max(lo, nextTime) : Math.max(lo, totalEnd);
+
+    for (let k = 0; k < count; k++) {
+      let t: number;
+      if (prevTime !== null && nextTime !== null) {
+        // Borné des deux côtés : répartition stricte à l'intérieur de ]lo, hi[.
+        t = lo + ((hi - lo) * (k + 1)) / (count + 1);
+      } else if (prevTime !== null) {
+        t = lo + ((hi - lo) * (k + 1)) / (count + 1);
+      } else {
+        // Début de liste non ancré : premier élément dès `first.startMs`.
+        t = lo + ((hi - lo) * k) / Math.max(1, nextTime !== null ? count : count);
+      }
+      times[runStart + k] = Math.round(t);
+    }
+  }
 
   const nodes: Record<string, number> = {};
   spec.nodes.forEach((n, i) => (nodes[n.id] = Math.round(times[i]!)));

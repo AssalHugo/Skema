@@ -49,11 +49,18 @@ export function fidelityPrompt(
     : `(texte des pages indisponible ; résumé du concept)\n${fallbackSummary ?? ""}`;
   const listing = diagrams
     .map(({ ref, spec }) => {
-      const nodes = spec.nodes.map((n) => `  - nœud ${n.id} : « ${n.label} »`).join("\n");
+      const comps = spec.compartments?.length
+        ? spec.compartments.map((c) => `  - compartiment ${c.id} : « ${c.label} »`).join("\n") + "\n"
+        : "";
+      const nodes = spec.nodes
+        .map((n) => `  - nœud ${n.id} : « ${n.label} »${n.badge ? ` [${n.badge}]` : ""}${n.sublabel ? ` (${n.sublabel})` : ""}`)
+        .join("\n");
       const edges = spec.edges.length
-        ? spec.edges.map((e) => `  - lien ${e.from} → ${e.to}${e.label ? ` (« ${e.label} »)` : ""}`).join("\n")
+        ? spec.edges
+            .map((e) => `  - lien ${e.from} → ${e.to}${e.kind && e.kind !== "normal" ? ` [${e.kind}]` : ""}${e.label ? ` (« ${e.label} »)` : ""}`)
+            .join("\n")
         : "  (aucun lien)";
-      return `${ref} (${spec.template}${spec.title ? `, « ${spec.title} »` : ""})\n${nodes}\n${edges}`;
+      return `${ref} (${spec.template}${spec.title ? `, « ${spec.title} »` : ""})\n${comps}${nodes}\n${edges}`;
     })
     .join("\n\n");
   return `Texte du cours :

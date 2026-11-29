@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isValidElement, type ReactNode } from "react";
 import { DEMO_GENERATED_SPECS, demoFeed } from "@/app/demo/demo-data";
-import { GeneratedDiagram } from "@/components/player/GeneratedDiagram";
+import { buildEdgePath, GeneratedDiagram } from "@/components/player/GeneratedDiagram";
 import { EpisodeScript, annotatedScript } from "@/lib/episodes/script";
 import { buildStoryboard, focusCamera, type PreparedDiagram } from "@/lib/episodes/storyboard";
 import {
@@ -22,7 +22,8 @@ import { fidelityVerdict } from "./fidelity";
 import { layoutDiagram, overlaps } from "./layout";
 import { REVEAL_LEAD_MS, computeReveal, labelTokens, normalizeToken } from "./reveal";
 import { diagramSpecIssues, toDiagramSpec, type DiagramSpecInput } from "./spec";
-import { edgeKey, nodeSize, wrapLabel } from "./text";
+import { NODE_MAX_CHARS, edgeKey, nodeSize, wrapLabel } from "./text";
+import { resolveDiagramPalette, resolveNodeColors } from "./themes";
 
 // ---------------------------------------------------------------------------
 // Jeux de données
@@ -80,40 +81,105 @@ const cycle2: DiagramSpec = {
 };
 
 const krebs = DEMO_GENERATED_SPECS[0].spec;
+const mapk = DEMO_GENERATED_SPECS[1].spec;
+const mitosis = DEMO_GENERATED_SPECS[2].spec;
+const respiration = DEMO_GENERATED_SPECS[3].spec;
+
+const hierarchy: DiagramSpec = {
+  template: "hierarchy",
+  theme: "violet",
+  title: "Récepteurs membranaires",
+  nodes: [
+    { id: "root", label: "Récepteurs", role: "start", group: "Famille" },
+    { id: "ion", label: "Canaux ioniques", badge: "~1 ms", group: "Ionotrope" },
+    { id: "gpcr", label: "RCPG", badge: "~1 s", group: "Métabotrope" },
+    { id: "enz", label: "Enzymatiques", badge: "~1 min", group: "Kinase" },
+    { id: "gaba", label: "GABA-A", group: "Ionotrope" },
+    { id: "beta", label: "β-adrénergique", group: "Métabotrope" },
+  ],
+  edges: [
+    { from: "root", to: "ion" },
+    { from: "root", to: "gpcr" },
+    { from: "root", to: "enz" },
+    { from: "ion", to: "gaba" },
+    { from: "gpcr", to: "beta" },
+  ],
+};
 
 function boxesOf(layout: DiagramLayout): { name: string; box: LayoutBox }[] {
   return [
     ...Object.entries(layout.nodes).map(([id, box]) => ({ name: `nœud ${id}`, box })),
     ...Object.entries(layout.edges).flatMap(([k, e]) => (e.label ? [{ name: `étiquette ${k}`, box: e.label }] : [])),
     ...(layout.title ? [{ name: "titre", box: layout.title }] : []),
+    ...(layout.legend ? [{ name: "légende", box: layout.legend }] : []),
   ];
 }
 
 // ---------------------------------------------------------------------------
 
 describe("texte des schémas", () => {
-  it("découpe les libellés en lignes de 16 caractères au plus", () => {
-    assert.deepEqual(wrapLabel("Glycéraldéhyde-3-phosphate"), ["Glycéraldéhyde-3", "-phosphate"]);
+  it("découpe les libellés proprement (espaces puis tirets existants, ≤ NODE_MAX_CHARS)", () => {
+    assert.deepEqual(wrapLabel("Glycéraldéhyde-3-phosphate"), ["Glycéraldéhyde-3-", "phosphate"]);
     assert.deepEqual(wrapLabel("Complexe I de la chaîne"), ["Complexe I de la", "chaîne"]);
     assert.deepEqual(wrapLabel("ATP"), ["ATP"]);
     for (const label of ["a".repeat(40), "mot ".repeat(10).trim()]) {
       assert.ok(wrapLabel(label).length <= 3, label);
-      assert.ok(wrapLabel(label).every((l) => l.length <= 16));
+      assert.ok(wrapLabel(label).every((l) => l.length <= NODE_MAX_CHARS));
     }
   });
 
-  it("dimensionne une boîte par ligne", () => {
+  it("dimensionne une boîte selon lignes, badge et icône", () => {
     assert.ok(nodeSize("Fructose-1,6-bisphosphate").h > nodeSize("ATP").h);
     assert.ok(nodeSize("ATP").w >= 84);
+    assert.ok(nodeSize({ label: "Citrate", badge: "6 C" }).h > nodeSize({ label: "Citrate" }).h);
+    assert.ok(nodeSize({ label: "Prophase", icon: "prophase" }).w > nodeSize({ label: "Prophase" }).w);
+  });
+});
+
+describe("palettes thématiques", () => {
+  it("adapte automatiquement la palette au domaine sans imposer le vert partout", () => {
+    const mitosePal = resolveDiagramPalette({ template: "stages", title: "Phases de la mitose", nodes: [{ id: "a", label: "Prophase" }] });
+    const mapkPal = resolveDiagramPalette({ template: "pathway", title: "Cascade MAPK", nodes: [{ id: "a", label: "Kinase" }] });
+    const respPal = resolveDiagramPalette({ template: "compartments", title: "Membrane et cytosol", nodes: [{ id: "a", label: "Osmose" }] });
+    const ecoPal = resolveDiagramPalette({ template: "pathway", title: "Inflation et PIB", nodes: [{ id: "a", label: "Marché" }] });
+    const droitPal = resolveDiagramPalette({ template: "hierarchy", title: "Hiérarchie des normes", nodes: [{ id: "a", label: "Constitution" }] });
+    const krebsPal = resolveDiagramPalette({ template: "cycle", title: "Cycle de Krebs", nodes: [{ id: "a", label: "Citrate" }] });
+
+    assert.equal(mitosePal.id, "violet");
+    assert.equal(mapkPal.id, "rose");
+    assert.equal(respPal.id, "ocean");
+    assert.equal(ecoPal.id, "amber");
+    assert.equal(droitPal.id, "slate");
+    assert.equal(krebsPal.id, "emerald");
+  });
+
+  it("respecte un thème explicite et regroupe les catégories sans sensibilité à la casse", () => {
+    const { palette, groups, byNode } = resolveNodeColors({
+      template: "pathway",
+      theme: "ocean",
+      nodes: [
+        { id: "a", label: "A", group: "Énergie" },
+        { id: "b", label: "B", group: "énergie" },
+        { id: "c", label: "C", group: "Produit" },
+      ],
+    });
+    assert.equal(palette.id, "ocean");
+    assert.deepEqual(groups, ["Énergie", "Produit"]);
+    assert.equal(byNode.a.color, byNode.b.color);
+    assert.notEqual(byNode.a.color, byNode.c.color);
   });
 });
 
 describe("mise en page (elkjs)", () => {
   for (const [name, spec] of [
     ["pathway (12 nœuds, branches, étiquettes)", pathway],
+    ["pathway (MAPK, inhibition ⊣)", mapk],
     ["stages (6 étapes)", stages],
-    ["cycle (Krebs, 8 nœuds)", krebs],
+    ["stages (mitose avec icônes)", mitosis],
+    ["cycle (Krebs, 8 nœuds + bilan central)", krebs],
     ["cycle (2 nœuds)", cycle2],
+    ["compartments (respiration imbriquée)", respiration],
+    ["hierarchy (récepteurs membranaires)", hierarchy],
   ] as const) {
     it(`${name} : aucune boîte ne se chevauche, tout tient dans le viewBox`, async () => {
       const layout = await layoutDiagram(spec);
@@ -141,7 +207,7 @@ describe("mise en page (elkjs)", () => {
     assert.deepEqual(await layoutDiagram(pathway), await layoutDiagram(pathway));
   });
 
-  it("cycle : nœuds dans l'ordre horaire depuis midi", async () => {
+  it("cycle : nœuds dans l'ordre horaire, vrais arcs SVG et décalage réversible", async () => {
     const layout = await layoutDiagram(krebs);
     const c = (id: string) => [layout.nodes[id].x + layout.nodes[id].w / 2, layout.nodes[id].y + layout.nodes[id].h / 2];
     const [x0, y0] = c("oaa");
@@ -149,7 +215,49 @@ describe("mise en page (elkjs)", () => {
     const [, y4] = c("succoa");
     assert.ok(y0 < y2 && x2 > x0, "le 3e nœud est à droite");
     assert.ok(y4 > y2, "le 5e nœud est en bas");
-    assert.ok(Object.values(layout.edges).filter((e) => e.label).length >= 2, "étiquettes CO₂ placées");
+    assert.ok(layout.center && layout.center.r > 0, "anneau central calculé");
+    assert.ok(layout.legend, "légende réservée pour ≥ 2 groupes");
+    assert.ok(Object.values(layout.edges).every((e) => e.arc), "vrais arcs SVG");
+    assert.ok(Object.values(layout.edges).filter((e) => e.label).length >= 2, "étiquettes placées");
+
+    const rev: DiagramSpec = {
+      template: "cycle",
+      nodes: [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+        { id: "c", label: "C" },
+      ],
+      edges: [
+        { from: "a", to: "b" },
+        { from: "b", to: "a" },
+        { from: "b", to: "c" },
+        { from: "c", to: "a" },
+      ],
+    };
+    const revLayout = await layoutDiagram(rev);
+    assert.notEqual(revLayout.edges["a->b"].arc?.r, revLayout.edges["b->a"].arc?.r, "arcs réversibles décalés");
+  });
+
+  it("compartments : contient les boîtes imbriquées dans le layout", async () => {
+    const layout = await layoutDiagram(respiration);
+    assert.ok(layout.compartments && Object.keys(layout.compartments).length === 4);
+    assert.equal(layout.compartments!.cytosol.depth, 0);
+    assert.equal(layout.compartments!.matrix.depth, 1);
+  });
+
+  it("arrondit les coudes orthogonaux et trace les arcs / courbes Bézier", () => {
+    assert.match(
+      buildEdgePath({ points: [[0, 0], [0, 50], [50, 50]] }),
+      /Q 0 50/,
+    );
+    assert.match(
+      buildEdgePath({ points: [[10, 0], [20, 10]], arc: { r: 10, largeArc: 0, sweep: 1 } }),
+      /^M 10 0 A 10 10 0 0 1 20 10$/,
+    );
+    assert.match(
+      buildEdgePath({ points: [[10, 0], [30, 40]], curved: true }),
+      /^M 10 0 C 10 20 30 20 30 40$/,
+    );
   });
 });
 
@@ -187,14 +295,62 @@ describe("instants d'apparition", () => {
     assert.equal(r.edges[edgeKey("c", "d")], Math.max(r.nodes.c, r.nodes.d));
   });
 
-  it("repli déterministe et monotone quand un libellé est introuvable", () => {
+  it("repli déterministe et monotone sans écrasement sur multi-scènes", () => {
     const r = computeReveal(spec, [scene], wt);
-    // Seul « c » manque : 1re position uniforme = début de scène, relevée au nœud précédent placé.
-    assert.ok(r.nodes.c >= r.nodes.b && r.nodes.c <= r.nodes.d, JSON.stringify(r.nodes));
+    // « c » est interpolé strictement entre « b » et « d ».
+    assert.ok(r.nodes.c > r.nodes.b && r.nodes.c < r.nodes.d, JSON.stringify(r.nodes));
     assert.deepEqual(computeReveal(spec, [scene], wt), r);
 
     const none = computeReveal(spec, [scene], wt.map((w) => ({ ...w, word: "rien" })));
     assert.deepEqual(Object.values(none.nodes), [900, 1925, 2950, 3975]);
+
+    // Multi-scènes : 2 nœuds manquants consécutifs entre deux ancres sont répartis distinctement.
+    const multiSpec: DiagramSpec = {
+      template: "pathway",
+      nodes: [
+        { id: "n0", label: "Glucose" },
+        { id: "n1", label: "Inconnu1" },
+        { id: "n2", label: "Inconnu2" },
+        { id: "n3", label: "ATP" },
+      ],
+      edges: [],
+    };
+    const ms1 = { startMs: 0, endMs: 5000, startWord: 0, endWord: 4 };
+    const ms2 = { startMs: 5000, endMs: 10000, startWord: 4, endWord: 8, focusNodeId: "n3" };
+    const mwt: WordTimestamp[] = [
+      { word: "Le", startMs: 4000, endMs: 4200 },
+      { word: "glucose", startMs: 4500, endMs: 4800 },
+      { word: "avance", startMs: 4800, endMs: 4950 },
+      { word: "vite", startMs: 4950, endMs: 5000 },
+      { word: "puis", startMs: 6000, endMs: 6500 },
+      { word: "donne", startMs: 7000, endMs: 7500 },
+      { word: "de", startMs: 8000, endMs: 8500 },
+      { word: "l'ATP.", startMs: 9000, endMs: 9500 },
+    ];
+    const mr = computeReveal(multiSpec, [ms1, ms2], mwt);
+    assert.ok(mr.nodes.n0 < mr.nodes.n1 && mr.nodes.n1 < mr.nodes.n2 && mr.nodes.n2 < mr.nodes.n3, JSON.stringify(mr.nodes));
+  });
+
+  it("tolère une parenthèse ajoutée au libellé d'un nœud", () => {
+    const parenSpec: DiagramSpec = {
+      template: "stages",
+      nodes: [
+        { id: "a", label: "Phase G1 (croissance)" },
+        { id: "b", label: "Mitose" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    };
+    const pwt: WordTimestamp[] = [
+      { word: "La", startMs: 1000, endMs: 1200 },
+      { word: "phase", startMs: 1300, endMs: 1600 },
+      { word: "G1", startMs: 1600, endMs: 1900 },
+      { word: "précède", startMs: 2000, endMs: 2400 },
+      { word: "la", startMs: 2500, endMs: 2700 },
+      { word: "mitose.", startMs: 2800, endMs: 3200 },
+    ];
+    const r = computeReveal(parenSpec, [{ startMs: 900, endMs: 4000, startWord: 0, endWord: pwt.length }], pwt);
+    assert.equal(r.nodes.a, 1300 - REVEAL_LEAD_MS);
+    assert.equal(r.nodes.b, 2800 - REVEAL_LEAD_MS);
   });
 
   it("cherche aussi dans les scènes suivantes du même schéma", () => {
@@ -222,8 +378,26 @@ describe("validation des schémas proposés", () => {
     assert.deepEqual(diagramSpecIssues(input), []);
     const spec = toDiagramSpec(input);
     assert.equal(spec.nodes[0].label, "ATP");
-    assert.equal(spec.nodes[1].group, "énergie");
+    assert.equal(spec.nodes[1].group, "Énergie");
     assert.equal(spec.title, undefined);
+  });
+
+  it("refuse des compartiments cycliques ou un nœud vers un compartiment inconnu", () => {
+    const badComp: DiagramSpecInput = {
+      ...input,
+      template: "compartments",
+      compartments: [
+        { id: "c1", label: "Zone 1", parentId: "c2" },
+        { id: "c2", label: "Zone 2", parentId: "c1" },
+      ],
+      nodes: [
+        { id: "a", label: "A", group: null, compartmentId: "inconnu" },
+        { id: "b", label: "B", group: null, compartmentId: "c1" },
+      ],
+    };
+    const issues = diagramSpecIssues(badComp).join(" | ");
+    assert.match(issues, /cycle de compartiments/);
+    assert.match(issues, /compartiment inconnu/);
   });
 
   it("refuse liens vers un id inconnu, doublons, boucles, libellés trop longs", () => {

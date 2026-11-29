@@ -190,18 +190,20 @@ Annotation de prononciation OBLIGATOIRE dans la narration — syntaxe [affiché|
 
 Visuels de chaque scène :
 - diagram : diagramRef = une référence de la liste ; camera pointe la zone du schéma commentée à ce moment (focusX/focusY en % depuis le coin haut gauche, fromScale 1 à 1,3, toScale 1 à 2,5) ; calloutLabel nomme l'élément montré ;
-- kinetic_text : highlightText = le mot-clé, la valeur ou la formule à retenir (40 caractères max) ;
 - generated_diagram : schéma 2D construit à partir de la STRUCTURE que tu décris dans generatedDiagrams (voir ci-dessous) ; generatedDiagramRef = sa référence (G1, G2) ; focusNodeId = l'id du nœud commenté à ce moment, ou null pour la vue d'ensemble ;
 - kinetic_text : highlightText = le mot-clé, la valeur ou la formule à retenir (40 caractères max) ;
 - comparison_card : comparison avec 2 colonnes de 2 à 4 éléments courts (ex. procaryote / eucaryote) ;
-- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes), sinon kinetic_text ou comparison_card ;
+- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie), sinon kinetic_text ou comparison_card ;
 - utiliser au moins un schéma du cours s'il y en a ; mettre null dans les champs qui ne concernent pas le visuel choisi.
 
 Schémas générés (generatedDiagrams, ${MAX_GENERATED_DIAGRAMS} au plus, [] si inutile) — tu décris une structure, le dessin est automatique :
 - à réserver aux concepts qui ont une structure claire ET qu'aucun schéma du cours n'illustre ;
-- template : pathway (flux orienté : glycolyse, cascade de signalisation, transcription → traduction), cycle (boucle fermée : cycle de Krebs, cycle cellulaire ; nœuds dans l'ordre du cycle, liens du nœud i vers le suivant), stages (étapes successives : phases de la mitose, développement) ;
+- template : pathway (flux/cascade : glycolyse, signalisation MAPK, transcription → traduction), cycle (boucle fermée : Krebs, cycle cellulaire ; nœuds dans l'ordre du cycle), stages (étapes numérotées : phases de la mitose, développement), compartments (organites/zones imbriquées : cytosol / mitochondrie / noyau), hierarchy (arbre de classification : types de récepteurs, taxonomie) ;
+- theme (OBLIGATOIRE : varie la palette selon la discipline, ne mets pas emerald partout) : emerald (métabolisme/biochimie/écologie), ocean (cellule/membrane/chimie/physique), violet (génétique/mitose/neuro/pharmacologie), amber (énergie/anatomie/géologie/économie/histoire), rose (cardio/immuno/signalisation/pathologie), slate (maths/droit/logique/général) ;
 - ${DIAGRAM_NODES.min} à ${DIAGRAM_NODES.max} nœuds ; id court sans espace ; label = terme EXACT du cours, ${DIAGRAM_LABEL_MAX} caractères au plus, écriture affichée sans crochets (ex. « ATP », « Ca²⁺ ») ;
-- liens (from → to) uniquement entre id déclarés, dans le sens décrit par le cours ; label du lien facultatif (enzyme, réactif), très court ;
+- group : 2 à 4 catégories sémantiques claires (pour coder par couleur + légende automatique) ; badge facultatif très court sous le libellé (ex. « 6 C », « +2 ATP », « ~1 ms ») ; sublabel court utile sur stages ; role « start »/« end » pour entrée/sortie ; icon uniquement parmi la liste autorisée ;
+- summary (pour cycle) : 2 à 4 bilans très courts affichés au centre du cercle (ex. « 2 CO₂ », « 3 NADH ») ;
+- liens (from → to) uniquement entre id déclarés, dans le sens décrit par le cours ; kind = normal, inhibit (rétrocontrôle négatif ⊣), reversible (⇄), transport (passage transmembranaire) ; label du lien facultatif (enzyme, réactif, bilan), très court ;
 - uniquement des éléments et des relations présents dans le texte du cours : chaque nœud et chaque lien sera vérifié, un seul élément non attesté fait abandonner le schéma ;
 - la narration des scènes qui montrent le schéma doit PRONONCER chaque libellé tel quel, dans l'ordre où il doit apparaître à l'écran ;
 - plusieurs scènes consécutives peuvent montrer le même schéma avec un focusNodeId différent (la caméra glisse d'un nœud à l'autre).

@@ -4,11 +4,12 @@
  *      schémas du concept (images jointes) ;
  *   2. script (modèle QUALITY) : 150–210 mots annotés [affiché|prononcé],
  *      accroche < 5 s, 4 à 7 scènes, quiz à 4 choix ;
- *   3. voix-off : `toSsmlUnits()` → gcp-worker /tts (Neural2 + une mark par mot
- *      affiché) → MP3 + horodatage, repli `TTS_FALLBACK` si les seuils de S.3 échouent ;
- *   4. schémas 2D générés (phase 3.5) : vérification de fidélité (LITE) et
- *      mise en page elkjs, pour les scènes qu'aucun schéma du cours n'illustre ;
- *   5. MP3 sur R2, `storyboard_json` assemblé, épisode `ready`.
+ *   3. en parallèle :
+ *      - schémas 2D générés (phase 3.5) : vérification de fidélité (LITE) et
+ *        mise en page elkjs, pour les scènes qu'aucun schéma du cours n'illustre ;
+ *      - voix-off : `toSsmlUnits()` → gcp-worker /tts (Neural2 + une mark par mot
+ *        affiché) → MP3 + horodatage, repli `TTS_FALLBACK` si les seuils de S.3 échouent ;
+ *   4. MP3 sur R2, `storyboard_json` assemblé, épisode `ready`.
  * Une seule capsule générée par concept : une relance réutilise la même ligne.
  */
 import { AbortTaskRunError, logger, schemaTask } from "@trigger.dev/sdk";
@@ -131,21 +132,19 @@ export const generateEpisode = schemaTask({
     const unannotated = findUnannotatedTerms(fullScript);
     if (unannotated.length) logger.warn("Termes non annotés (prononciation à vérifier)", { unannotated });
 
-    // 3. Schémas générés : fidélité au cours puis mise en page (avant la TTS, qui ne dépend pas d'eux).
-    const generated = await prepareGeneratedDiagrams(script.data, { sourceText, summary: concept.summary }, {
-      ...ctx,
-      metadata: { conceptId },
-    });
-    if (generated.metrics.rejected) logger.warn("Schémas générés refusés (repli kinetic_text)", { generated: generated.metrics });
-
-    // 4. Voix-off et horodatage.
+    // 3. Schémas générés (fidélité + mise en page) et voix-off en parallèle (indépendants).
     await db.update(episodes).set({ status: "tts", title: script.data.title.slice(0, 160) }).where(eq(episodes.id, episode.id));
-    const tts = await abortIfPermanent(() =>
-      synthesizeWithFallback({ annotatedText: fullScript }, { task: "episode.tts", ...ctx }),
-    );
+    const [generated, tts] = await Promise.all([
+      prepareGeneratedDiagrams(script.data, { sourceText, summary: concept.summary }, {
+        ...ctx,
+        metadata: { conceptId },
+      }),
+      abortIfPermanent(() => synthesizeWithFallback({ annotatedText: fullScript }, { task: "episode.tts", ...ctx })),
+    ]);
+    if (generated.metrics.rejected) logger.warn("Schémas générés refusés (repli kinetic_text)", { generated: generated.metrics });
     if (tts.verdict && !tts.verdict.ok) logger.warn("Seuils de S.3 non respectés", { verdict: tts.verdict, attempts: tts.attempts });
 
-    // 5. MP3 sur R2 (nouvelle clé à chaque génération : cache immuable), storyboard.
+    // 4. MP3 sur R2 (nouvelle clé à chaque génération : cache immuable), storyboard.
     const audioKey = courseKeys.episodeAudio(course.id, episode.id, crypto.randomUUID().slice(0, 8));
     const { url: audioUrl } = await uploadBufferToR2({ key: audioKey, body: tts.audioBuffer, contentType: tts.mimeType });
     const storyboard = buildStoryboard({

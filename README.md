@@ -63,22 +63,21 @@ cd services/gcp-worker && python -m venv .venv && .venv/bin/pip install -r requi
 
 ```
 generate-episode (script Gemini QUALITY)
-    ├─ generatedDiagrams : G1, G2 (≤ 2) = STRUCTURE seulement (template pathway | cycle | stages, 2–12 nœuds, liens)
+    ├─ generatedDiagrams : G1, G2 (≤ 2) = STRUCTURE seulement (pathway | cycle | stages | compartments | hierarchy, thème, 2–12 nœuds, liens typés)
     │  scènes generated_diagram → generatedDiagramRef + focusNodeId   (priorité : schéma du cours > généré > texte)
-    ├─ prepareGeneratedDiagrams()
-    │    ├─ fidélité (modèle LITE, un appel, ai_usage « episode.diagram-fidelity ») : chaque nœud et lien attesté par le cours
-    │    │  └─ un seul élément non attesté → schéma abandonné, ses scènes passent en kinetic_text
-    │    └─ mise en page elkjs côté serveur (layered pour pathway/stages, cercle fixe pour cycle) → DiagramLayout
+    ├─ en parallèle :
+    │    ├─ prepareGeneratedDiagrams() : fidélité (LITE, ai_usage « episode.diagram-fidelity ») + mise en page elkjs côté serveur
+    │    └─ synthesizeWithFallback() : voix-off Google TTS + wordTimings
     └─ buildStoryboard() : storyboard 1.2 si un schéma est montré (1.1 sinon)
-         ├─ reveal : chaque nœud apparaît quand son libellé est prononcé (wordTimings), repli uniforme et monotone
+         ├─ reveal : chaque nœud apparaît quand son libellé est prononcé (wordTimings), repli interpolé monotone
          └─ focusNodeId → cameraMotion (focusX/focusY du nœud) : mêmes cameraPlans / cameraFrameAt que les WebP
-lecteur : GeneratedDiagram({ diagram, frame, tMs }) → <svg>, caméra = viewBox (cameraViewBox), fondu de 250 ms
+lecteur : GeneratedDiagram({ diagram, frame, tMs }) → <svg>, caméra = viewBox (cameraViewBox), palette thématique auto
 ```
 
-- **Contrat** : `GeneratedStoryboard` 1.2 (`generatedDiagrams`, scènes `generated_diagram` avec `generatedDiagramId` / `focusNodeId`), rétrocompatible : les capsules 1.1 en base restent lisibles, sans migration.
-- **Modules** : `src/lib/diagrams/` — `spec.ts` (Zod et bornes), `text.ts` (découpe des libellés, partagée serveur/client), `layout.ts` (elkjs, `server-only`, hors bundle PWA), `reveal.ts`, `fidelity.ts`, `prepare.ts` ; composant pur `src/components/player/GeneratedDiagram.tsx`.
-- **Démo** : `/demo`, 4ᵉ capsule « Le cycle de Krebs » (gabarit `cycle`, mise en page au rendu serveur).
-- **Contrôle** : `/episodes/<id>` affiche les schémas générés et le verdict de fidélité (`episodes.metrics.generatedDiagrams`).
+- **Contrat** : `GeneratedStoryboard` 1.2 (`generatedDiagrams`, scènes `generated_diagram` avec `generatedDiagramId` / `focusNodeId`), rétrocompatible : les capsules 1.1 et 1.2 en base restent lisibles, sans migration.
+- **Modules** : `src/lib/diagrams/` — `spec.ts` (Zod et bornes), `themes.ts` (6 palettes thématiques `emerald | ocean | violet | amber | rose | slate`, détection auto par discipline), `icons.ts` (bibliothèque fermée de glyphes scientifiques), `text.ts` (découpe et métriques proportionnelles partagées serveur/client), `layout.ts` (elkjs, `server-only`, hors bundle PWA : 5 gabarits, arcs SVG, coudes arrondis, boîtes imbriquées), `reveal.ts`, `fidelity.ts`, `prepare.ts` ; composant pur `src/components/player/GeneratedDiagram.tsx`.
+- **Démo** : `/demo`, 7 capsules dont 4 schémas générés aux palettes variées (« Le cycle de Krebs » `cycle`/emerald, « La cascade MAPK / ERK » `pathway`/rose, « Les étapes de la mitose » `stages`/violet, « Où se déroule la respiration ? » `compartments`/ocean).
+- **Contrôle** : `/episodes/<id>` affiche les schémas générés (via `SceneVisual`) et le verdict de fidélité (`episodes.metrics.generatedDiagrams`).
 - Exclus : génération d'images, SVG écrit par le LLM, Remotion en lecture.
 
 ### Phase 3.5 — critères de fin

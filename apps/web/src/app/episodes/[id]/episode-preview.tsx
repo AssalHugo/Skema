@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DIAGRAM_BACKGROUND, GeneratedDiagram } from "@/components/player/GeneratedDiagram";
+import { SceneVisual as PlayerSceneVisual } from "@/components/player/SceneVisual";
 import type { EpisodeForUser } from "@/lib/episodes/queries";
 import { cameraFrameAt, cameraPlans, findGeneratedDiagram, indexAt } from "@/lib/player/timeline";
 import type { GeneratedStoryboard, StoryboardScene } from "@/lib/storyboard/types";
@@ -85,12 +85,13 @@ export function EpisodePreview({ episode }: { episode: EpisodeForUser }) {
 
       <div className="relative mx-auto aspect-[9/16] w-full max-w-xs overflow-hidden rounded-2xl border border-white/10 bg-zinc-900">
         {scene.visualType === "generated_diagram" && findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId) ? (
-          <div className="absolute inset-0 flex items-center p-3 pt-24 pb-28" style={{ background: DIAGRAM_BACKGROUND }}>
-            <GeneratedDiagram
-              diagram={findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId)!}
-              tMs={timeMs}
+          <div className="absolute inset-0 flex items-center p-3 pt-20 pb-24">
+            <PlayerSceneVisual
+              scene={scene}
+              timeMs={timeMs}
+              generatedDiagram={findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId)!}
               frame={plans[sceneIndex] ? cameraFrameAt(scene, plans[sceneIndex]!, timeMs) : undefined}
-              focusNodeId={scene.focusNodeId}
+              instanceId={episode.id}
             />
           </div>
         ) : (

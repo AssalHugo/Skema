@@ -2,6 +2,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { resolveDiagramPalette } from "@/lib/diagrams/themes";
 import type { FeedItem, ProgressUpdate } from "@/lib/feed/types";
 import {
   cameraFrameAt,
@@ -264,11 +265,18 @@ export function LiveCapsulePlayer({
   const scene = sb.scenes[sceneIndex];
   const plan = plans[sceneIndex];
   const generatedDiagram = findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId);
+  const ambientBackground = generatedDiagram
+    ? resolveDiagramPalette(generatedDiagram.spec).ambientRadial
+    : "radial-gradient(120% 80% at 50% 0%, #15241f 0%, #0a0a0a 60%)";
   const showHook = hookVisible(sb.hookEndMs, timeMs);
   const paused = started && active && !playing && !ended && !audioError;
 
   return (
-    <div className="relative flex h-full w-full select-none flex-col overflow-hidden bg-[radial-gradient(120%_80%_at_50%_0%,#15241f_0%,#0a0a0a_60%)]" onClick={togglePlay}>
+    <div
+      className="relative flex h-full w-full select-none flex-col overflow-hidden transition-[background] duration-500"
+      style={{ background: ambientBackground }}
+      onClick={togglePlay}
+    >
       {/* En-tête : cours, chapitre, position, vitesse */}
       <header className="relative z-10 flex items-start gap-3 px-4 pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <Link
@@ -335,6 +343,7 @@ export function LiveCapsulePlayer({
               oversample={plan?.oversample ?? 1}
               generatedDiagram={generatedDiagram}
               frame={plan ? cameraFrameAt(scene, plan, timeMs) : undefined}
+              instanceId={item.episodeId}
             />
           </motion.div>
         </AnimatePresence>
