@@ -4,8 +4,26 @@
     {
       "name": "s4-ios",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8765", "--bind", "0.0.0.0", "--directory", "spikes/s4_ios"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "0.0.0.0",
+        "--directory",
+        "spikes/s4_ios"
+      ],
       "port": 8765
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "web",
+        "dev"
+      ],
+      "port": 3000
     }
   ]
 }

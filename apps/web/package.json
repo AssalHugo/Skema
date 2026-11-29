@@ -13,7 +13,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
     "check:r2": "tsx --conditions=react-server scripts/check-r2.ts",
-    "check:gemini": "tsx --conditions=react-server scripts/check-gemini.ts"
+    "check:gemini": "tsx --conditions=react-server scripts/check-gemini.ts",
+    "check:youtube": "tsx --conditions=react-server scripts/check-youtube.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1175.0",

@@ -1,8 +1,10 @@
 /** Feed vertical d'un utilisateur : capsules prêtes, dans l'ordre du cours. */
 import "server-only";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
-import type { GeneratedStoryboard } from "@/lib/storyboard/types";
+import { feedEnv } from "@/lib/env";
+import type { GeneratedStoryboard, QuizQuestion } from "@/lib/storyboard/types";
+import { mixFeed } from "./mix";
 import type { FeedItem } from "./types";
 
 const { episodes, concepts, chapters, courses, userProgress } = schema;
@@ -14,13 +16,22 @@ export async function getFeedForUser(
   userId: string,
   filter: { courseId?: string; chapterId?: string } = {},
 ): Promise<FeedItem[]> {
+  const ratio = feedEnv().FEED_GENERATED_PER_YOUTUBE;
+  const engines = ratio > 0 ? (["generated", "youtube_clip", "youtube_short"] as const) : (["generated"] as const);
   const rows = await getDb()
     .select({
       episodeId: episodes.id,
+      conceptId: episodes.conceptId,
+      engineType: episodes.engineType,
       title: episodes.title,
       courseTitle: courses.title,
       chapterTitle: concepts.chapterTitle,
       storyboard: episodes.storyboardJson,
+      youtubeVideoId: episodes.youtubeVideoId,
+      ytStartSec: episodes.ytStartSec,
+      ytEndSec: episodes.ytEndSec,
+      quiz: episodes.quizJson,
+      metrics: episodes.metrics,
       watchedPct: userProgress.watchedPct,
       quizCorrect: userProgress.quizCorrect,
       seen: sql<boolean>`${userProgress.episodeId} is not null`,
@@ -33,7 +44,7 @@ export async function getFeedForUser(
     .where(
       and(
         eq(courses.userId, userId),
-        eq(episodes.engineType, "generated"),
+        inArray(episodes.engineType, [...engines]),
         eq(episodes.status, "ready"),
         filter.courseId ? eq(episodes.courseId, filter.courseId) : undefined,
         filter.chapterId ? eq(concepts.chapterId, filter.chapterId) : undefined,
@@ -46,16 +57,42 @@ export async function getFeedForUser(
       asc(chapters.orderIndex),
       asc(concepts.orderIndex),
     )
-    .limit(FEED_LIMIT);
+    .limit(FEED_LIMIT * 2);
 
-  return rows
-    .filter((r) => r.storyboard)
-    .map((r) => ({
+  const items: FeedItem[] = rows.flatMap((r): FeedItem[] => {
+    const base = {
       episodeId: r.episodeId,
+      conceptId: r.conceptId ?? r.episodeId,
       title: r.title,
       courseTitle: r.courseTitle,
       chapterTitle: r.chapterTitle,
-      storyboard: r.storyboard as GeneratedStoryboard,
       progress: r.seen ? { watchedPct: r.watchedPct ?? 0, quizCorrect: r.quizCorrect } : null,
-    }));
+    };
+    if (r.engineType === "generated") {
+      return r.storyboard ? [{ ...base, kind: "generated", storyboard: r.storyboard as GeneratedStoryboard }] : [];
+    }
+    if (!r.youtubeVideoId || r.ytEndSec === null) return [];
+    const m = (r.metrics ?? {}) as { channelTitle?: string | null; language?: string };
+    return [
+      {
+        ...base,
+        kind: "youtube",
+        clip: {
+          videoId: r.youtubeVideoId,
+          startSec: r.ytStartSec ?? 0,
+          endSec: r.ytEndSec,
+          isShort: r.engineType === "youtube_short",
+          channelTitle: m.channelTitle ?? null,
+          language: m.language ?? "fr",
+          quiz: (r.quiz ?? null) as QuizQuestion | null,
+        },
+      },
+    ];
+  });
+
+  return mixFeed<FeedItem>(
+    items.filter((i) => i.kind === "generated"),
+    items.filter((i) => i.kind === "youtube"),
+    ratio,
+  ).slice(0, FEED_LIMIT);
 }

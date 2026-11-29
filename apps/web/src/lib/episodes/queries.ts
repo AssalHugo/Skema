@@ -2,7 +2,7 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
-import type { GeneratedStoryboard } from "@/lib/storyboard/types";
+import type { GeneratedStoryboard, QuizQuestion } from "@/lib/storyboard/types";
 
 const { episodes, courses } = schema;
 
@@ -23,12 +23,21 @@ export async function getEpisodeForUser(userId: string, episodeId: string) {
       modelUsed: episodes.modelUsed,
       ttsVoice: episodes.ttsVoice,
       costUsd: episodes.costUsd,
+      youtubeVideoId: episodes.youtubeVideoId,
+      ytStartSec: episodes.ytStartSec,
+      ytEndSec: episodes.ytEndSec,
+      relevanceScore: episodes.relevanceScore,
+      quiz: episodes.quizJson,
     })
     .from(episodes)
     .innerJoin(courses, eq(episodes.courseId, courses.id))
     .where(and(eq(episodes.id, episodeId), eq(courses.userId, userId)));
   if (!row) return null;
-  return { ...row, storyboard: (row.storyboard ?? null) as GeneratedStoryboard | null };
+  return {
+    ...row,
+    storyboard: (row.storyboard ?? null) as GeneratedStoryboard | null,
+    quiz: (row.quiz ?? null) as QuizQuestion | null,
+  };
 }
 
 export type EpisodeForUser = NonNullable<Awaited<ReturnType<typeof getEpisodeForUser>>>;

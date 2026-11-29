@@ -1,0 +1,25 @@
+{
+  "$comment": "Chaînes suivies par le moteur 1. Chaque entrée donne un handle (@…), un channelId (UC…) ou une vidéo connue (seedVideoId) : l'identifiant et uploadsPlaylistId sont résolus par channels.list (1 unité) au premier rafraîchissement puis gardés dans la table youtube_channels. `pnpm --filter web check:youtube channels` affiche la résolution et signale les entrées introuvables.",
+  "channels": [
+    { "seedVideoId": "Ul9W-CvCRYA", "language": "fr", "disciplines": ["biologie", "biochimie"], "note": "Cours de biochimie (D. Garcia), validé en S.1" },
+    { "handle": "@MicmaQ", "language": "fr", "disciplines": ["biologie"] },
+    { "handle": "@DirtyBiology", "language": "fr", "disciplines": ["biologie"] },
+    { "handle": "@ScienceEtonnante", "language": "fr", "disciplines": ["physique", "biologie", "chimie"] },
+    { "handle": "@lesbonsprofs", "language": "fr", "disciplines": ["biologie", "chimie", "physique"] },
+    { "handle": "@Inserm", "language": "fr", "disciplines": ["biologie", "médecine"] },
+    { "handle": "@CNRS", "language": "fr", "disciplines": ["biologie", "chimie", "physique"] },
+    { "handle": "@InstitutPasteur", "language": "fr", "disciplines": ["biologie", "médecine"] },
+    { "handle": "@khanacademy", "language": "en", "disciplines": ["biologie", "chimie", "physique", "médecine"] },
+    { "handle": "@AmoebaSisters", "language": "en", "disciplines": ["biologie"] },
+    { "handle": "@crashcourse", "language": "en", "disciplines": ["biologie", "chimie", "physique"] },
+    { "handle": "@NinjaNerdOfficial", "language": "en", "disciplines": ["médecine", "biologie"] },
+    { "handle": "@osmosis", "language": "en", "disciplines": ["médecine", "biologie"] },
+    { "handle": "@ArmandoHasudungan", "language": "en", "disciplines": ["médecine", "biologie"] },
+    { "handle": "@biointeractive", "language": "en", "disciplines": ["biologie"] },
+    { "handle": "@iBiology", "language": "en", "disciplines": ["biologie"] },
+    { "handle": "@bozemanscience", "language": "en", "disciplines": ["biologie", "chimie"] },
+    { "handle": "@ProfessorDaveExplains", "language": "en", "disciplines": ["chimie", "biologie", "physique"] },
+    { "handle": "@TheOrganicChemistryTutor", "language": "en", "disciplines": ["chimie", "physique"] },
+    { "handle": "@kurzgesagt", "language": "en", "disciplines": ["biologie", "physique"] }
+  ]
+}

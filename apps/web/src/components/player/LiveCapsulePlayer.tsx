@@ -1,9 +1,8 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
-import Link from "next/link";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveDiagramPalette } from "@/lib/diagrams/themes";
-import type { FeedItem, ProgressUpdate } from "@/lib/feed/types";
+import type { GeneratedFeedItem, ProgressUpdate } from "@/lib/feed/types";
 import {
   cameraFrameAt,
   cameraPlans,
@@ -19,6 +18,7 @@ import {
   watchedPct,
 } from "@/lib/player/timeline";
 import { DynamicCaptions } from "./DynamicCaptions";
+import { PlayerHeader } from "./PlayerHeader";
 import { QuizOverlay } from "./QuizOverlay";
 import { SceneVisual } from "./SceneVisual";
 
@@ -40,7 +40,7 @@ export function LiveCapsulePlayer({
   reportProgress,
   exitHref,
 }: {
-  item: FeedItem;
+  item: GeneratedFeedItem;
   index: number;
   count: number;
   /** Carte visible : elle seule pilote l'audio partagé. */
@@ -277,35 +277,15 @@ export function LiveCapsulePlayer({
       style={{ background: ambientBackground }}
       onClick={togglePlay}
     >
-      {/* En-tête : cours, chapitre, position, vitesse */}
-      <header className="relative z-10 flex items-start gap-3 px-4 pt-[calc(0.75rem+env(safe-area-inset-top))]">
-        <Link
-          href={exitHref}
-          onClick={(e) => e.stopPropagation()}
-          aria-label="Quitter la session"
-          className="-ml-1 grid size-8 shrink-0 place-items-center rounded-full text-lg text-white/70"
-        >
-          ✕
-        </Link>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[0.7rem] font-semibold uppercase tracking-widest text-accent">{item.courseTitle}</p>
-          <p className="truncate text-sm text-white/70">{item.chapterTitle}</p>
-        </div>
-        <span className="shrink-0 pt-0.5 text-xs tabular-nums text-white/50">
-          {index + 1}/{count}
-        </span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRateClick();
-          }}
-          className="shrink-0 rounded-full border border-white/20 bg-black/30 px-2.5 py-1 text-xs font-bold tabular-nums backdrop-blur"
-          aria-label="Vitesse de lecture"
-        >
-          {String(rate).replace(".", ",")}x
-        </button>
-      </header>
+      <PlayerHeader
+        courseTitle={item.courseTitle}
+        chapterTitle={item.chapterTitle}
+        index={index}
+        count={count}
+        rate={rate}
+        onRateClick={onRateClick}
+        exitHref={exitHref}
+      />
 
       {/* Accroche (< 5 s) */}
       <div className="relative z-10 flex min-h-[4.5rem] items-center justify-center px-6 pt-3">

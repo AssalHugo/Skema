@@ -228,13 +228,41 @@ export const concepts = pgTable(
   ],
 );
 
+/**
+ * 4 bis. Chaînes éducatives suivies par le moteur 1 (phase 4), synchronisées
+ * depuis `src/lib/youtube/channels.json`. Leurs vidéos récentes alimentent le
+ * cache via `playlistItems.list` (1 unité de quota) au lieu de `search.list` (100).
+ */
+export const youtubeChannels = pgTable("youtube_channels", {
+  channelId: text("channel_id").primaryKey(),
+  /** Entrée de `channels.json` d'origine (handle, UC… ou video:<id>) : évite de la résoudre à nouveau. */
+  entryKey: text("entry_key").notNull(),
+  handle: text("handle"),
+  title: text("title").notNull(),
+  language: text("language").notNull(), // fr | en
+  uploadsPlaylistId: text("uploads_playlist_id").notNull(),
+  /** Disciplines couvertes (ex. biologie, médecine), pour filtrer les candidats. */
+  disciplines: text("disciplines").array().notNull().default(sql`'{}'::text[]`),
+  enabled: boolean("enabled").notNull().default(true),
+  refreshedAt: timestamp("refreshed_at", { withTimezone: true }),
+  videoCount: integer("video_count").notNull().default(0),
+  error: text("error"),
+});
+
 /** 4. Cache des métadonnées YouTube (TTL 30 jours, purgeable). */
 export const youtubeVideosCache = pgTable(
   "youtube_videos_cache",
   {
     videoId: text("video_id").primaryKey(),
     channelId: text("channel_id").notNull(),
+    channelTitle: text("channel_title"),
     title: text("title").notNull(),
+    /** Début de la description (≤ 1 000 caractères) : sert au tri lexical des candidats. */
+    description: text("description"),
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    /** channel = chaîne suivie, search = trouvée par search.list (dernier recours). */
+    source: text("source").notNull().default("channel"),
     language: text("language").notNull(), // fr | en
     durationSec: integer("duration_sec").notNull(),
     isShort: boolean("is_short").notNull(),
@@ -243,7 +271,10 @@ export const youtubeVideosCache = pgTable(
     fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },
-  (t) => [index("youtube_videos_cache_expires_at_idx").on(t.expiresAt)],
+  (t) => [
+    index("youtube_videos_cache_expires_at_idx").on(t.expiresAt),
+    index("youtube_videos_cache_channel_id_idx").on(t.channelId),
+  ],
 );
 
 /** 5. Capsules unifiées du feed vertical (moteurs 1 et 2). */
@@ -281,6 +312,10 @@ export const episodes = pgTable(
     uniqueIndex("episodes_generated_concept_uq")
       .on(t.conceptId)
       .where(sql`engine_type = 'generated'`),
+    // Un seul extrait YouTube (moteur 1) par concept.
+    uniqueIndex("episodes_youtube_concept_uq")
+      .on(t.conceptId)
+      .where(sql`engine_type in ('youtube_short', 'youtube_clip')`),
   ],
 );
 
