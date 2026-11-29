@@ -1,28 +1,86 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
-import { comparisonItemOrder, diagramPanelRatio, sceneProgress } from "@/lib/player/timeline";
-import type { StoryboardScene } from "@/lib/storyboard/types";
-
-/** Élément sur lequel le lecteur peint la caméra à chaque image (hors rendu React). */
-export type CameraTarget = (el: HTMLImageElement | null) => void | (() => void);
+import { resolveDiagramPalette } from "@/lib/diagrams/themes";
+import { type CameraFrame, comparisonItemOrder, diagramPanelRatio, sceneProgress } from "@/lib/player/timeline";
+import type { GeneratedDiagram as Diagram, StoryboardScene } from "@/lib/storyboard/types";
+import { GeneratedDiagram } from "./GeneratedDiagram";
 
 /**
- * Visuel d'une scène : schéma (caméra peinte par le lecteur via `cameraRef`),
- * texte cinétique ou carte comparative.
+ * Élément sur lequel le lecteur peint la caméra à chaque image (hors rendu
+ * React) : `<img>` d'un schéma du cours (transform CSS) ou `<svg>` d'un schéma
+ * généré (`viewBox`).
+ */
+export type CameraTarget = (el: HTMLImageElement | SVGSVGElement | null) => void | (() => void);
+
+/**
+ * Visuel d'une scène : schéma du cours ou schéma généré (caméra peinte par le
+ * lecteur via `cameraRef`), texte cinétique ou carte comparative.
  */
 export function SceneVisual({
   scene,
   timeMs,
   cameraRef,
   oversample = 1,
+  generatedDiagram,
+  frame,
+  instanceId,
 }: {
   scene: StoryboardScene;
   timeMs: number;
   cameraRef?: CameraTarget;
   /** Facteur de sur-échantillonnage du schéma (zoom maximal de ses scènes). */
   oversample?: number;
+  /** Schéma généré référencé par la scène (`generatedDiagramId`). */
+  generatedDiagram?: Diagram;
+  /** Cadrage à `timeMs` (schéma généré ; le lecteur le repeint ensuite à chaque image). */
+  frame?: CameraFrame;
+  /** Identifiant de carte/épisode : isole les `<defs>` SVG entre cartes montées dans le feed. */
+  instanceId?: string;
 }) {
   const progress = sceneProgress(scene, timeMs);
+
+  if (scene.visualType === "generated_diagram" && generatedDiagram) {
+    const ratio = diagramPanelRatio(generatedDiagram.layout.width, generatedDiagram.layout.height);
+    const palette = resolveDiagramPalette(generatedDiagram.spec);
+    const safeInstance = (instanceId ?? "p").replace(/[^a-zA-Z0-9_-]/g, "");
+    return (
+      <div className="relative flex h-full w-full items-center justify-center [container-type:size]">
+        <div
+          className="relative overflow-hidden rounded-3xl ring-1 ring-white/10"
+          style={{
+            aspectRatio: String(ratio),
+            width: `min(100cqw, calc(100cqh * ${ratio}))`,
+            background: palette.background,
+            boxShadow: `0 20px 60px -20px ${palette.panelShadow}`,
+          }}
+        >
+          <GeneratedDiagram
+            diagram={generatedDiagram}
+            tMs={timeMs}
+            frame={frame}
+            focusNodeId={scene.focusNodeId}
+            svgRef={cameraRef}
+            idPrefix={`gd-${safeInstance}-${generatedDiagram.id}`}
+          />
+          <AnimatePresence>
+            {scene.calloutLabel && (
+              <motion.span
+                key={scene.calloutLabel}
+                initial={{ opacity: 0, y: -8, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ delay: 0.15, type: "spring", stiffness: 420, damping: 26 }}
+                className="pointer-events-none absolute left-3 top-3 rounded-full bg-zinc-950/85 px-3 py-1 text-xs font-bold shadow-lg ring-1 ring-white/10 backdrop-blur"
+                style={{ color: palette.accent }}
+              >
+                ● {scene.calloutLabel}
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    );
+  }
 
   if (scene.visualType === "diagram" && scene.diagramUrl) {
     const ratio = diagramPanelRatio(scene.diagramWidth, scene.diagramHeight);

@@ -59,6 +59,33 @@ cd services/gcp-worker && python -m venv .venv && .venv/bin/pip install -r requi
 4. **Better Auth** : `BETTER_AUTH_SECRET=$(openssl rand -base64 32)`. Google OAuth facultatif (redirect URI `<BETTER_AUTH_URL>/api/auth/callback/google`).
 5. **Trigger.dev** : créer le projet, renseigner `TRIGGER_PROJECT_REF` et `TRIGGER_SECRET_KEY`. Dans les variables d'environnement du projet Trigger.dev, recopier `DATABASE_URL`, `R2_*`, `GEMINI_*`, `GCP_WORKER_URL`, `GCP_WORKER_SECRET`, `PDF_EXTRACTOR` et `TTS_*` (les tâches tournent chez Trigger.dev, pas sur Vercel).
 
+## Phase 3.5 — schémas 2D générés
+
+```
+generate-episode (script Gemini QUALITY)
+    ├─ generatedDiagrams : G1, G2 (≤ 2) = STRUCTURE seulement (pathway | cycle | stages | compartments | hierarchy, thème, 2–12 nœuds, liens typés)
+    │  scènes generated_diagram → generatedDiagramRef + focusNodeId   (priorité : schéma du cours > généré > texte)
+    ├─ en parallèle :
+    │    ├─ prepareGeneratedDiagrams() : fidélité (LITE, ai_usage « episode.diagram-fidelity ») + mise en page elkjs côté serveur
+    │    └─ synthesizeWithFallback() : voix-off Google TTS + wordTimings
+    └─ buildStoryboard() : storyboard 1.2 si un schéma est montré (1.1 sinon)
+         ├─ reveal : chaque nœud apparaît quand son libellé est prononcé (wordTimings), repli interpolé monotone
+         └─ focusNodeId → cameraMotion (focusX/focusY du nœud) : mêmes cameraPlans / cameraFrameAt que les WebP
+lecteur : GeneratedDiagram({ diagram, frame, tMs }) → <svg>, caméra = viewBox (cameraViewBox), palette thématique auto
+```
+
+- **Contrat** : `GeneratedStoryboard` 1.2 (`generatedDiagrams`, scènes `generated_diagram` avec `generatedDiagramId` / `focusNodeId`), rétrocompatible : les capsules 1.1 et 1.2 en base restent lisibles, sans migration.
+- **Modules** : `src/lib/diagrams/` — `spec.ts` (Zod et bornes), `themes.ts` (6 palettes thématiques `emerald | ocean | violet | amber | rose | slate`, détection auto par discipline), `icons.ts` (bibliothèque fermée de glyphes scientifiques), `text.ts` (découpe et métriques proportionnelles partagées serveur/client), `layout.ts` (elkjs, `server-only`, hors bundle PWA : 5 gabarits, arcs SVG, coudes arrondis, boîtes imbriquées), `reveal.ts`, `fidelity.ts`, `prepare.ts` ; composant pur `src/components/player/GeneratedDiagram.tsx`.
+- **Démo** : `/demo`, 7 capsules dont 4 schémas générés aux palettes variées (« Le cycle de Krebs » `cycle`/emerald, « La cascade MAPK / ERK » `pathway`/rose, « Les étapes de la mitose » `stages`/violet, « Où se déroule la respiration ? » `compartments`/ocean).
+- **Contrôle** : `/episodes/<id>` affiche les schémas générés (via `SceneVisual`) et le verdict de fidélité (`episodes.metrics.generatedDiagrams`).
+- Exclus : génération d'images, SVG écrit par le LLM, Remotion en lecture.
+
+### Phase 3.5 — critères de fin
+
+- [ ] Sur un chapitre réel, ≥ 80 % des schémas générés passent la vérification de fidélité (`/episodes/<id>`, ligne « schémas générés »)
+- [ ] Aucun chevauchement de libellés à 390 px de large (testé automatiquement sur les trois gabarits ; à confirmer à l'œil sur des cas réels)
+- [ ] Apparitions calées sur la voix-off à 1x et 1,25x
+
 ## Phase 3 — lecteur PWA
 
 ```

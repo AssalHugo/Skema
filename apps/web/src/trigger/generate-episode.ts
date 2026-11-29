@@ -4,8 +4,11 @@
  *      schémas du concept (images jointes) ;
  *   2. script (modèle QUALITY) : 150–210 mots annotés [affiché|prononcé],
  *      accroche < 5 s, 4 à 7 scènes, quiz à 4 choix ;
- *   3. voix-off : `toSsmlUnits()` → gcp-worker /tts (Neural2 + une mark par mot
- *      affiché) → MP3 + horodatage, repli `TTS_FALLBACK` si les seuils de S.3 échouent ;
+ *   3. en parallèle :
+ *      - schémas 2D générés (phase 3.5) : vérification de fidélité (LITE) et
+ *        mise en page elkjs, pour les scènes qu'aucun schéma du cours n'illustre ;
+ *      - voix-off : `toSsmlUnits()` → gcp-worker /tts (Neural2 + une mark par mot
+ *        affiché) → MP3 + horodatage, repli `TTS_FALLBACK` si les seuils de S.3 échouent ;
  *   4. MP3 sur R2, `storyboard_json` assemblé, épisode `ready`.
  * Une seule capsule générée par concept : une relance réutilise la même ligne.
  */
@@ -13,6 +16,7 @@ import { AbortTaskRunError, logger, schemaTask } from "@trigger.dev/sdk";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { generateStructured } from "@/lib/ai/gemini";
+import { prepareGeneratedDiagrams } from "@/lib/diagrams/prepare";
 import { getDb, schema } from "@/lib/db";
 import type { ChapterBatch } from "@/lib/db/schema";
 import { EpisodeScript, SCRIPT_SYSTEM, SCRIPT_WORDS, annotatedScript, scriptPrompt, scriptWordCount } from "@/lib/episodes/script";
@@ -128,11 +132,16 @@ export const generateEpisode = schemaTask({
     const unannotated = findUnannotatedTerms(fullScript);
     if (unannotated.length) logger.warn("Termes non annotés (prononciation à vérifier)", { unannotated });
 
-    // 3. Voix-off et horodatage.
+    // 3. Schémas générés (fidélité + mise en page) et voix-off en parallèle (indépendants).
     await db.update(episodes).set({ status: "tts", title: script.data.title.slice(0, 160) }).where(eq(episodes.id, episode.id));
-    const tts = await abortIfPermanent(() =>
-      synthesizeWithFallback({ annotatedText: fullScript }, { task: "episode.tts", ...ctx }),
-    );
+    const [generated, tts] = await Promise.all([
+      prepareGeneratedDiagrams(script.data, { sourceText, summary: concept.summary }, {
+        ...ctx,
+        metadata: { conceptId },
+      }),
+      abortIfPermanent(() => synthesizeWithFallback({ annotatedText: fullScript }, { task: "episode.tts", ...ctx })),
+    ]);
+    if (generated.metrics.rejected) logger.warn("Schémas générés refusés (repli kinetic_text)", { generated: generated.metrics });
     if (tts.verdict && !tts.verdict.ok) logger.warn("Seuils de S.3 non respectés", { verdict: tts.verdict, attempts: tts.attempts });
 
     // 4. MP3 sur R2 (nouvelle clé à chaque génération : cache immuable), storyboard.
@@ -141,6 +150,7 @@ export const generateEpisode = schemaTask({
     const storyboard = buildStoryboard({
       script: script.data,
       diagrams: refs,
+      generatedDiagrams: generated.diagrams,
       wordTimings: tts.wordTimings,
       durationMs: tts.durationMs,
       audioUrl,
@@ -148,13 +158,15 @@ export const generateEpisode = schemaTask({
       seed: episode.id,
     });
 
-    const costUsd = script.costUsd + tts.costUsd;
+    const costUsd = script.costUsd + generated.costUsd + tts.costUsd;
     const metrics = {
       words,
       wordsInRange: words >= SCRIPT_WORDS.min && words <= SCRIPT_WORDS.max,
       scenes: storyboard.scenes.length,
       diagramScenes: storyboard.scenes.filter((s) => s.visualType === "diagram").length,
       diagramsOffered: diagrams.length,
+      generatedDiagramScenes: storyboard.scenes.filter((s) => s.visualType === "generated_diagram").length,
+      generatedDiagrams: generated.metrics,
       sourcePagesText: sourceText.length,
       hookEndMs: storyboard.hookEndMs,
       hookUnder5s: storyboard.hookEndMs <= HOOK_MAX_MS,
@@ -171,7 +183,7 @@ export const generateEpisode = schemaTask({
         latencyMs: tts.latencyMs,
         bytes: tts.audioBuffer.length,
       },
-      costUsd: { script: script.costUsd, tts: tts.costUsd },
+      costUsd: { script: script.costUsd, diagramFidelity: generated.costUsd, tts: tts.costUsd },
     };
 
     await db

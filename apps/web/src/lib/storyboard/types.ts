@@ -5,6 +5,9 @@
  *
  * Version 1.1 = contrat d'origine (`Architecture PWA Révision Vidéo IA.md`)
  * complété par `displaySegments`, `ssmlWithSub` et `quiz` (plan, phase 2).
+ * Version 1.2 (phase 3.5) = 1.1 + schémas 2D générés (`generatedDiagrams`,
+ * `generated_diagram`). Tous les champs ajoutés sont optionnels : une capsule
+ * 1.1 reste lisible telle quelle.
  */
 
 /** Un mot AFFICHÉ (écriture scientifique exacte : « ATP », « 37 °C »). */
@@ -26,7 +29,130 @@ export interface DisplaySegment {
   sceneIndex: number;
 }
 
-export type VisualType = "diagram" | "kinetic_text" | "comparison_card";
+export type VisualType = "diagram" | "generated_diagram" | "kinetic_text" | "comparison_card";
+
+// ---------------------------------------------------------------------------
+// Schémas 2D générés (phase 3.5) : le LLM fournit la structure, le serveur la
+// mise en page (elkjs) et les instants d'apparition, le lecteur un SVG pur.
+// ---------------------------------------------------------------------------
+
+export type DiagramTemplate = "pathway" | "cycle" | "stages" | "compartments" | "hierarchy";
+
+export type DiagramTheme = "emerald" | "ocean" | "violet" | "amber" | "rose" | "slate";
+
+export type DiagramNodeRole = "start" | "end";
+
+export type DiagramEdgeKind = "normal" | "inhibit" | "reversible" | "transport";
+
+export type DiagramIcon =
+  | "cell"
+  | "dna"
+  | "atp"
+  | "membrane"
+  | "enzyme"
+  | "neuron"
+  | "heart"
+  | "molecule"
+  | "prophase"
+  | "metaphase"
+  | "anaphase"
+  | "telophase"
+  | "cytokinesis";
+
+export interface DiagramCompartment {
+  id: string;
+  label: string;
+  parentId?: string;
+}
+
+export interface DiagramNode {
+  id: string;
+  label: string;
+  group?: string;
+  /** Pastille courte sous le libellé (ex. « 6 C », « +2 ATP », « ~1 ms »). */
+  badge?: string;
+  /** Sous-libellé court (ex. « Plaque équatoriale » sur `stages`). */
+  sublabel?: string;
+  /** Rôle visuel : entrée ou sortie (forme pilule). */
+  role?: DiagramNodeRole;
+  /** Glyphe vectoriel issu d'une bibliothèque fermée (jamais dessiné par le LLM). */
+  icon?: DiagramIcon;
+  /** Compartiment parent (gabarit `compartments`). */
+  compartmentId?: string;
+}
+
+export interface DiagramEdge {
+  from: string;
+  to: string;
+  label?: string;
+  /** Sémantique du lien : flèche normale, inhibition (⊣), réversible (⇄), transport. */
+  kind?: DiagramEdgeKind;
+}
+
+export interface DiagramSpec {
+  template: DiagramTemplate;
+  /** Palette thématique adaptée à la discipline (résolue automatiquement si absente). */
+  theme?: DiagramTheme;
+  title?: string;
+  /** Courts éléments de bilan (ex. médaillon central d'un `cycle` : « 2 CO₂ », « 3 NADH »). */
+  summary?: string[];
+  /** Conteneurs imbriqués pour le gabarit `compartments`. */
+  compartments?: DiagramCompartment[];
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+}
+
+export interface LayoutBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface EdgeArc {
+  r: number;
+  largeArc: 0 | 1;
+  sweep: 0 | 1;
+}
+
+export interface EdgeLayout {
+  points: [number, number][];
+  label?: LayoutBox;
+  /** Arc circulaire exact (gabarit `cycle`) entre `points[0]` et `points.at(-1)`. */
+  arc?: EdgeArc;
+  /** Courbe cubique douce (gabarit `hierarchy`). */
+  curved?: boolean;
+}
+
+export interface CompartmentLayout extends LayoutBox {
+  label: string;
+  depth: number;
+}
+
+/** Calculé côté serveur par elkjs, dans le repère du viewBox. */
+export interface DiagramLayout {
+  width: number;
+  height: number;
+  nodes: Record<string, LayoutBox>;
+  /** Clé `edgeKey(from, to)` = "from->to". */
+  edges: Record<string, EdgeLayout>;
+  /** Boîtes des compartiments imbriqués (`compartments`). */
+  compartments?: Record<string, CompartmentLayout>;
+  /** Bandeau du titre éventuel (en haut du schéma). */
+  title?: LayoutBox;
+  /** Anneau de guidage et médaillon central éventuel (`cycle`). */
+  center?: { cx: number; cy: number; r: number };
+  /** Bandeau de légende réservé en bas quand ≥ 2 groupes existent. */
+  legend?: LayoutBox;
+}
+
+export interface GeneratedDiagram {
+  id: string;
+  spec: DiagramSpec;
+  layout: DiagramLayout;
+  /** Instants d'apparition (ms), calculés côté serveur à partir de `wordTimings`. */
+  reveal: { nodes: Record<string, number>; edges: Record<string, number> };
+}
 
 export interface CameraMotion {
   fromScale: number;
@@ -58,6 +184,10 @@ export interface StoryboardScene {
   diagramWidth?: number;
   diagramHeight?: number;
   cameraMotion?: CameraMotion;
+  /** 1.2 : schéma généré montré (référence `GeneratedStoryboard.generatedDiagrams`). */
+  generatedDiagramId?: string;
+  /** 1.2 : nœud du schéma généré cadré par la caméra. */
+  focusNodeId?: string;
   calloutLabel?: string;
   highlightText?: string;
   comparison?: ComparisonCard;
@@ -72,7 +202,7 @@ export interface QuizQuestion {
 }
 
 export interface GeneratedStoryboard {
-  version: "1.1";
+  version: "1.1" | "1.2";
   totalDurationMs: number;
   hookTitle: string;
   /** Fin de la première phrase (accroche) : doit rester sous 5 s. */
@@ -87,4 +217,6 @@ export interface GeneratedStoryboard {
   scenes: StoryboardScene[];
   wordTimings: WordTimestamp[];
   quiz: QuizQuestion;
+  /** 1.2 : schémas générés, déclarés une fois et référencés par les scènes. */
+  generatedDiagrams?: GeneratedDiagram[];
 }
