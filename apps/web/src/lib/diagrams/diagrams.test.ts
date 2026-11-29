@@ -18,11 +18,11 @@ import {
 } from "@/lib/player/timeline";
 import type { DiagramLayout, DiagramSpec, GeneratedStoryboard, LayoutBox, WordTimestamp } from "@/lib/storyboard/types";
 import { toSsmlUnits } from "@/lib/tts/ssml";
-import { fidelityVerdict } from "./fidelity";
+import { fidelityPrompt, fidelityVerdict } from "./fidelity";
 import { layoutDiagram, overlaps } from "./layout";
 import { REVEAL_LEAD_MS, computeReveal, labelTokens, normalizeToken } from "./reveal";
 import { diagramSpecIssues, toDiagramSpec, type DiagramSpecInput } from "./spec";
-import { NODE_MAX_CHARS, edgeKey, nodeSize, wrapLabel } from "./text";
+import { CYCLE_MEDALLION_R, NODE_MAX_CHARS, edgeKey, nodeSize, wrapLabel } from "./text";
 import { resolveDiagramPalette, resolveNodeColors } from "./themes";
 
 // ---------------------------------------------------------------------------
@@ -167,6 +167,82 @@ describe("palettes thématiques", () => {
     assert.deepEqual(groups, ["Énergie", "Produit"]);
     assert.equal(byNode.a.color, byNode.b.color);
     assert.notEqual(byNode.a.color, byNode.c.color);
+  });
+
+  it("détecte les mots-clés fléchis ou accentués, sans faux positif sur les préfixes courts", () => {
+    const pal = (title: string) => resolveDiagramPalette({ template: "pathway", title, nodes: [{ id: "a", label: "X" }] }).id;
+    assert.equal(pal("Métabolisme du glucose"), "emerald");
+    assert.equal(pal("Énergie et travail"), "amber");
+    assert.equal(pal("Économie de marché"), "amber");
+    assert.equal(pal("Écologie des sols"), "emerald");
+    assert.equal(pal("Réponse immunitaire"), "rose");
+    assert.equal(pal("Structure cellulaire"), "ocean");
+    assert.equal(pal("Génétique mendélienne"), "violet");
+    assert.equal(pal("Le cœur"), "rose");
+    // « ph », « os », « cour » : mots entiers seulement.
+    assert.equal(pal("Photosynthèse"), "emerald");
+    assert.equal(pal("Le pH d'une solution"), "ocean");
+    assert.notEqual(pal("Généralités sur les cours"), "rose");
+    assert.notEqual(pal("Généralités sur les cours"), "violet");
+  });
+
+  it("la légende reprend la couleur réelle des nœuds, même après un nœud sans groupe", () => {
+    const { legend, byNode } = resolveNodeColors({
+      template: "pathway",
+      theme: "ocean",
+      nodes: [
+        { id: "x", label: "X" },
+        { id: "a", label: "A", group: "Entrée" },
+        { id: "b", label: "B", group: "Sortie" },
+      ],
+    });
+    assert.deepEqual(
+      legend.map((l) => l.name),
+      ["Entrée", "Sortie"],
+    );
+    assert.equal(legend[0].color, byNode.a.color);
+    assert.equal(legend[1].color, byNode.b.color);
+  });
+});
+
+describe("mise en page : légende et médaillon", () => {
+  it("ne réserve pas de légende pour des groupes qui ne diffèrent que par la casse", async () => {
+    const layout = await layoutDiagram({
+      template: "pathway",
+      nodes: [
+        { id: "a", label: "A", group: "Kinase" },
+        { id: "b", label: "B", group: "kinase" },
+      ],
+      edges: [{ from: "a", to: "b" }],
+    });
+    assert.equal(layout.legend, undefined);
+  });
+
+  it("aucune étiquette de lien ne recouvre le médaillon bilan d'un cycle", async () => {
+    const small: DiagramSpec = {
+      template: "cycle",
+      summary: ["2 CO₂", "3 NADH"],
+      nodes: [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+        { id: "c", label: "C" },
+      ],
+      edges: [
+        { from: "a", to: "b", label: "étape 1" },
+        { from: "b", to: "c", label: "étape 2" },
+        { from: "c", to: "a", label: "étape 3" },
+      ],
+    };
+    for (const spec of [small, krebs]) {
+      const layout = await layoutDiagram(spec);
+      const { cx, cy } = layout.center!;
+      for (const e of Object.values(layout.edges)) {
+        if (!e.label) continue;
+        const nx = Math.max(e.label.x, Math.min(cx, e.label.x + e.label.w));
+        const ny = Math.max(e.label.y, Math.min(cy, e.label.y + e.label.h));
+        assert.ok(Math.hypot(nx - cx, ny - cy) >= CYCLE_MEDALLION_R, `étiquette sur le médaillon (${spec.title ?? "cycle"})`);
+      }
+    }
   });
 });
 
@@ -453,8 +529,41 @@ describe("vérification de fidélité", () => {
       nodes: [{ id: "a", attested: true, evidence: null }],
       edges: [{ from: "a", to: "b", attested: false, evidence: null }],
     });
-    assert.deepEqual(ko, { ok: false, unsupportedNodes: ["b"], unsupportedEdges: ["a->b", "b->a"] });
+    assert.deepEqual(ko, { ok: false, unsupportedNodes: ["b"], unsupportedEdges: ["a->b", "b->a"], unsupportedElements: [] });
     assert.equal(fidelityVerdict(cycle2, undefined).ok, false);
+  });
+
+  it("vérifie aussi le titre, les bilans et les compartiments", () => {
+    const spec: DiagramSpec = {
+      ...cycle2,
+      title: "Cycle cellulaire",
+      summary: ["2 cellules filles", "4 n"],
+      compartments: [{ id: "noyau", label: "Noyau" }],
+    };
+    const prompt = fidelityPrompt([{ page: 1, text: "…" }], null, [{ ref: "G1", spec }]);
+    for (const key of ["title", "summary:0", "summary:1", "compartment:noyau"]) assert.ok(prompt.includes(`élément ${key}`), key);
+    assert.ok(prompt.includes("4 n"));
+
+    const allNodesAndEdges = {
+      ref: "G1",
+      nodes: spec.nodes.map((n) => ({ id: n.id, attested: true, evidence: null })),
+      edges: spec.edges.map((e) => ({ from: e.from, to: e.to, attested: true, evidence: null })),
+    };
+    const ko = fidelityVerdict(spec, {
+      ...allNodesAndEdges,
+      elements: [
+        { key: "title", attested: true, evidence: null },
+        { key: "summary:0", attested: true, evidence: null },
+        { key: "summary:1", attested: false, evidence: null },
+      ],
+    });
+    assert.equal(ko.ok, false);
+    assert.deepEqual(ko.unsupportedElements, ["summary:1", "compartment:noyau"]);
+    const ok = fidelityVerdict(spec, {
+      ...allNodesAndEdges,
+      elements: ["title", "summary:0", "summary:1", "compartment:noyau"].map((key) => ({ key, attested: true, evidence: null })),
+    });
+    assert.equal(ok.ok, true);
   });
 });
 

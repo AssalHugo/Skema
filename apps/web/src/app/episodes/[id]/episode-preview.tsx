@@ -270,7 +270,15 @@ function Checks({
         proposed: number;
         kept: number;
         rejected: number;
-        details?: { ref: string; ok: boolean; unsupportedNodes: string[]; unsupportedEdges: string[] }[];
+        details?: {
+          ref: string;
+          ok: boolean;
+          unsupportedNodes: string[];
+          unsupportedEdges: string[];
+          /** Absent des capsules générées avant la vérification des titres / bilans / compartiments. */
+          unsupportedElements?: string[];
+          error?: string;
+        }[];
       }
     | undefined;
   const ok = (v: boolean | undefined) => (v === undefined ? "—" : v ? "✅" : "⚠️");
@@ -295,7 +303,12 @@ function Checks({
           fidélité
           {generated.details
             ?.filter((d) => !d.ok)
-            .map((d) => ` — ${d.ref} refusé (${[...d.unsupportedNodes, ...d.unsupportedEdges].join(", ") || "erreur"})`)
+            .map(
+              (d) =>
+                ` — ${d.ref} refusé (${
+                  [...d.unsupportedNodes, ...d.unsupportedEdges, ...(d.unsupportedElements ?? [])].join(", ") || d.error || "erreur"
+                })`,
+            )
             .join("")}
         </p>
       )}

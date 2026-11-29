@@ -15,12 +15,15 @@ import "server-only";
 import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk.bundled.js";
 import type { CompartmentLayout, DiagramLayout, DiagramSpec, EdgeLayout, LayoutBox } from "@/lib/storyboard/types";
 import {
+  CYCLE_MEDALLION_R,
   LEGEND_HEIGHT,
   TITLE_FONT,
   TITLE_HEIGHT,
   edgeKey,
   edgeLabelSize,
   estimateTextWidth,
+  groupKey,
+  namedGroupCount,
   nodeSize,
 } from "./text";
 
@@ -499,8 +502,8 @@ function layoutCycle(spec: DiagramSpec): RawLayout {
   const index = new Map(spec.nodes.map((node, i) => [node.id, i]));
   const edgeSet = new Set(spec.edges.map((e) => edgeKey(e.from, e.to)));
 
-  // Zone interdite aux étiquettes de liens : le médaillon central éventuel.
-  const centerR = hasCenterSummary ? Math.min(68, Math.max(52, r - maxHalfDiag - 12)) : 0;
+  // Zone interdite aux étiquettes de liens : le médaillon central éventuel (jamais plus petite que lui).
+  const centerR = hasCenterSummary ? Math.max(CYCLE_MEDALLION_R + BOX_GAP, Math.min(68, r - maxHalfDiag - 12)) : 0;
   const reserved: LayoutBox[] = centerR
     ? [{ x: -centerR, y: -centerR, w: centerR * 2, h: centerR * 2 }]
     : [];
@@ -643,8 +646,9 @@ function finalize(spec: DiagramSpec, raw: RawLayout): DiagramLayout {
     : 0;
   const top = spec.title ? TITLE_HEIGHT + 10 : 0;
 
-  const namedGroups = Array.from(new Set(spec.nodes.map((n) => n.group?.trim()).filter((g): g is string => Boolean(g))));
-  const hasLegend = namedGroups.length >= 2;
+  // Mêmes groupes que le rendu (`resolveNodeColors`) : insensibles à la casse, premier libellé rencontré.
+  const namedGroups = [...new Map(spec.nodes.filter((n) => groupKey(n.group)).map((n) => [groupKey(n.group), n.group!.trim()])).values()];
+  const hasLegend = namedGroupCount(spec.nodes) >= 2;
   const legendW = hasLegend
     ? namedGroups.reduce((sum, g) => sum + estimateTextWidth(g, 11, { bold: true }) + 28, 0)
     : 0;

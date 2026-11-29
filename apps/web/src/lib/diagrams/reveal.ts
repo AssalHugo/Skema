@@ -160,7 +160,7 @@ export function computeReveal(
 
   // 3. Repli par plages contiguës de nœuds non placés : interpolation uniforme entre
   //    l'ancre précédente et l'ancre suivante (évite tout écrasement sur un même instant).
-  const totalEnd = scenes.length > 1 ? last.endMs : first.endMs;
+  const totalEnd = last.endMs;
   let idx = 0;
   while (idx < times.length) {
     if (times[idx] !== null) {
@@ -178,16 +178,9 @@ export function computeReveal(
     const hi = nextTime !== null ? Math.max(lo, nextTime) : Math.max(lo, totalEnd);
 
     for (let k = 0; k < count; k++) {
-      let t: number;
-      if (prevTime !== null && nextTime !== null) {
-        // Borné des deux côtés : répartition stricte à l'intérieur de ]lo, hi[.
-        t = lo + ((hi - lo) * (k + 1)) / (count + 1);
-      } else if (prevTime !== null) {
-        t = lo + ((hi - lo) * (k + 1)) / (count + 1);
-      } else {
-        // Début de liste non ancré : premier élément dès `first.startMs`.
-        t = lo + ((hi - lo) * k) / Math.max(1, nextTime !== null ? count : count);
-      }
+      // Après une ancre : répartition stricte dans ]lo, hi[ (jamais sur l'instant de l'ancre).
+      // Début de liste non ancré : premier élément dès `first.startMs`, puis pas de (hi - lo) / count.
+      const t = prevTime !== null ? lo + ((hi - lo) * (k + 1)) / (count + 1) : lo + ((hi - lo) * k) / count;
       times[runStart + k] = Math.round(t);
     }
   }

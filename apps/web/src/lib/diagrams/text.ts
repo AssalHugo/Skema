@@ -123,3 +123,14 @@ export function edgeLabelSize(label: string): { w: number; h: number } {
 }
 
 export const edgeKey = (from: string, to: string) => `${from}->${to}`;
+
+/** Clé de regroupement d'un nœud (insensible à la casse ; "" = sans groupe), partagée mise en page / rendu. */
+export const groupKey = (group: string | null | undefined) => group?.trim().toLowerCase() ?? "";
+
+/** Nombre de groupes nommés distincts (au sens de `groupKey`) : une légende est réservée à partir de 2. */
+export function namedGroupCount(nodes: readonly Pick<DiagramNode, "group">[]): number {
+  return new Set(nodes.map((n) => groupKey(n.group)).filter(Boolean)).size;
+}
+
+/** Rayon du médaillon bilan central d'un `cycle` (rendu) : la mise en page lui réserve au moins cette place. */
+export const CYCLE_MEDALLION_R = 58;

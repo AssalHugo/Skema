@@ -1,6 +1,7 @@
 import type { Ref } from "react";
 import { ICON_GLYPHS, type IconPrimitive } from "@/lib/diagrams/icons";
 import {
+  CYCLE_MEDALLION_R,
   EDGE_FONT,
   NODE_BADGE_FONT,
   NODE_BADGE_HEIGHT,
@@ -192,7 +193,7 @@ export function GeneratedDiagram({
   idPrefix?: string;
 }) {
   const { spec, layout, reveal } = diagram;
-  const { palette, groups, byNode } = resolveNodeColors(spec);
+  const { palette, legend, byNode } = resolveNodeColors(spec);
 
   const bgId = `${idPrefix}-bg`;
   const dotsId = `${idPrefix}-dots`;
@@ -360,7 +361,7 @@ export function GeneratedDiagram({
               <circle
                 cx={layout.center.cx}
                 cy={layout.center.cy}
-                r={58}
+                r={CYCLE_MEDALLION_R}
                 fill={palette.cardBase}
                 fillOpacity={0.86}
                 stroke={palette.accent}
@@ -692,11 +693,10 @@ export function GeneratedDiagram({
       })}
 
       {/* Légende automatique des groupes (≥ 2 groupes nommés) */}
-      {layout.legend && groups.length >= 2 && (
+      {layout.legend && legend.length >= 2 && (
         <g opacity={0.92}>
-          {groups.map((gName, i) => {
-            const col = palette.groups[i % palette.groups.length];
-            const slotW = layout.legend!.w / groups.length;
+          {legend.map(({ name: gName, color: col }, i) => {
+            const slotW = layout.legend!.w / legend.length;
             const gx = layout.legend!.x + slotW * (i + 0.5);
             const gy = layout.legend!.y + layout.legend!.h / 2;
             const labelHalf = Math.min(slotW / 2 - 12, gName.length * 3.1);

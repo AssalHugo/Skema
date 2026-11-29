@@ -26,6 +26,15 @@ export const FidelityReport = z.object({
           evidence: z.string().nullable(),
         }),
       ),
+      elements: z
+        .array(
+          z.object({
+            key: z.string().describe("Clé de l'élément telle que listée (title, summary:0, compartment:<id>…)"),
+            attested: z.boolean().describe("true si le cours atteste ce titre, ce bilan ou ce compartiment"),
+            evidence: z.string().nullable(),
+          }),
+        )
+        .describe("Titre, bilans et compartiments du schéma ; [] s'il n'y en a aucun"),
     }),
   ),
 });
@@ -35,6 +44,17 @@ export interface FidelityVerdict {
   ok: boolean;
   unsupportedNodes: string[];
   unsupportedEdges: string[];
+  /** Titre, bilans (`summary:i`) et compartiments (`compartment:<id>`) non attestés. */
+  unsupportedElements: string[];
+}
+
+/** Éléments du schéma autres que nœuds et liens, vérifiés eux aussi : titre, bilans, compartiments. */
+export function fidelityElements(spec: DiagramSpec): { key: string; text: string }[] {
+  return [
+    ...(spec.title ? [{ key: "title", text: `titre « ${spec.title} »` }] : []),
+    ...(spec.summary ?? []).map((s, i) => ({ key: `summary:${i}`, text: `bilan « ${s} »` })),
+    ...(spec.compartments ?? []).map((c) => ({ key: `compartment:${c.id}`, text: `compartiment « ${c.label} »` })),
+  ];
 }
 
 export const FIDELITY_SYSTEM = `Tu es relecteur scientifique. Tu vérifies, élément par élément, qu'un schéma est fidèle à un extrait de cours universitaire. Tu es strict : un élément n'est attesté que si le texte fourni le mentionne (mot exact, synonyme ou forme abrégée évidente) ; une relation n'est attestée que si le texte la décrit, dans ce sens. Tes connaissances générales ne comptent pas.`;
@@ -49,9 +69,8 @@ export function fidelityPrompt(
     : `(texte des pages indisponible ; résumé du concept)\n${fallbackSummary ?? ""}`;
   const listing = diagrams
     .map(({ ref, spec }) => {
-      const comps = spec.compartments?.length
-        ? spec.compartments.map((c) => `  - compartiment ${c.id} : « ${c.label} »`).join("\n") + "\n"
-        : "";
+      const extras = fidelityElements(spec);
+      const comps = extras.length ? extras.map((x) => `  - élément ${x.key} : ${x.text}`).join("\n") + "\n" : "";
       const nodes = spec.nodes
         .map((n) => `  - nœud ${n.id} : « ${n.label} »${n.badge ? ` [${n.badge}]` : ""}${n.sublabel ? ` (${n.sublabel})` : ""}`)
         .join("\n");
@@ -71,14 +90,26 @@ ${text}
 Schémas à vérifier :
 ${listing}
 
-Pour CHAQUE schéma (même ref), renvoie TOUS ses nœuds (même id) et TOUS ses liens (mêmes from/to), avec attested = true ou false et une courte citation du cours quand c'est attesté.`;
+Pour CHAQUE schéma (même ref), renvoie TOUS ses nœuds (même id), TOUS ses liens (mêmes from/to) et TOUS ses éléments (même clé : titre, bilans chiffrés, compartiments), avec attested = true ou false et une courte citation du cours quand c'est attesté. Les badges, sous-libellés et étiquettes de liens font partie de l'élément qui les porte : un chiffre ou un terme non attesté rend l'élément non attesté.`;
 }
 
 /** Verdict d'un schéma : un élément absent du rapport compte comme non attesté. */
-export function fidelityVerdict(spec: DiagramSpec, report: FidelityReport["diagrams"][number] | undefined): FidelityVerdict {
+export function fidelityVerdict(
+  spec: DiagramSpec,
+  report: (Omit<FidelityReport["diagrams"][number], "elements"> & { elements?: FidelityReport["diagrams"][number]["elements"] }) | undefined,
+): FidelityVerdict {
   const nodesOk = new Set((report?.nodes ?? []).filter((n) => n.attested).map((n) => n.id));
   const edgesOk = new Set((report?.edges ?? []).filter((e) => e.attested).map((e) => edgeKey(e.from, e.to)));
+  const elementsOk = new Set((report?.elements ?? []).filter((x) => x.attested).map((x) => x.key.trim()));
   const unsupportedNodes = spec.nodes.filter((n) => !nodesOk.has(n.id)).map((n) => n.id);
   const unsupportedEdges = spec.edges.map((e) => edgeKey(e.from, e.to)).filter((k) => !edgesOk.has(k));
-  return { ok: !unsupportedNodes.length && !unsupportedEdges.length, unsupportedNodes, unsupportedEdges };
+  const unsupportedElements = fidelityElements(spec)
+    .map((x) => x.key)
+    .filter((k) => !elementsOk.has(k));
+  return {
+    ok: !unsupportedNodes.length && !unsupportedEdges.length && !unsupportedElements.length,
+    unsupportedNodes,
+    unsupportedEdges,
+    unsupportedElements,
+  };
 }

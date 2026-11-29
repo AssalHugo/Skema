@@ -8,6 +8,7 @@
  * et du vocabulaire du schéma.
  */
 import type { DiagramSpec, DiagramTheme } from "@/lib/storyboard/types";
+import { groupKey } from "./text";
 
 export const DIAGRAM_THEMES = ["emerald", "ocean", "violet", "amber", "rose", "slate"] as const satisfies readonly DiagramTheme[];
 
@@ -151,30 +152,64 @@ export const THEME_PALETTES: Record<DiagramTheme, DiagramPalette> = {
   },
 };
 
+/**
+ * Motif de mots-clés : chaque terme doit commencer un mot (frontière Unicode,
+ * `\b` de JS ignorant les lettres accentuées) ; c'est un préfixe (`cellul` →
+ * « cellule », « cellulaire ») sauf s'il finit par `$`, auquel cas il doit
+ * être un mot entier (sigles et mots courts : `os`, `ph`, `adn`).
+ */
+function keywords(...terms: string[]): RegExp {
+  const parts = terms.map((t) => (t.endsWith("$") ? `${t.slice(0, -1)}(?![\\p{L}\\p{N}])` : t));
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join("|")})`, "iu");
+}
+
 const THEME_KEYWORDS: [DiagramTheme, RegExp][] = [
   [
     "rose",
-    /\b(cardio|c[oœ]ur|sang|art[eè]re|veine|immun|anticorps|lymphocyt|cytokine|inflammat|cancer|tumeur|mapk|erk|kinase|signalisation|hormone|insuline|adr[eé]nal|patholog|infect|virus)\b/i,
+    keywords(
+      "cardi", "c(?:oe|œ)ur", "sang", "art[eè]re", "veine", "immun", "anticorps", "lymphocyt", "cytokine",
+      "inflammat", "cancer", "tumeur", "mapk$", "erk$", "kinase", "signalisation", "hormon", "insulin",
+      "adr[eé]nal", "patholog", "infect", "virus", "viral",
+    ),
   ],
   [
     "violet",
-    /\b(adn|arn|g[eé]n[eé]t|mitose|m[eé]iose|chromosom|prophase|m[eé]taphase|anaphase|t[eé]lophase|transcription|traduction|ribosome|neurone|synapse|cerveau|cortex|potentiel|pharmac|r[eé]cepteur|rcpg|gaba|dopamine|s[eé]rotonine)\b/i,
+    keywords(
+      "adn$", "arn$", "g[eé]n[eé]ti", "g[eè]nes?$", "g[eé]nom","mitose", "m[eé]iose", "chromosom", "prophase", "m[eé]taphase", "anaphase",
+      "t[eé]lophase", "transcription", "traduction", "ribosom", "neuron", "synap", "cerveau", "cortex",
+      "potentiel", "pharmac", "r[eé]cepteur", "rcpg$", "gaba$", "dopamin", "s[eé]rotonin",
+    ),
   ],
   [
     "ocean",
-    /\b(cellul|membrane|cytosol|mitochondr|noyau|organite|osmose|diffusion|respiration|cha[iî]ne respiratoire|gradient|proton|chimie|mol[eé]cule|atome|acide|base|ph|physique|onde|optique|fluide|pression|rein|n[eé]phron|poumon)\b/i,
+    keywords(
+      "cellul", "membran", "cytosol", "mitochondr", "noyau", "organite", "osmo", "diffusion", "respiration",
+      "cha[iî]ne respiratoire", "gradient", "proton", "chimi", "mol[eé]cul", "atom", "acide", "base$", "ph$",
+      "physique", "ondes?$", "optique", "fluide", "pression", "reins?$", "n[eé]phron", "poumon", "pulmonaire",
+    ),
   ],
   [
     "amber",
-    /\b(anatom|muscle|os|squelette|articulation|[eé]nergie|thermodynam|chaleur|g[eé]olog|tectonique|volcan|histoire|guerre|si[eè]cle|[eé]conomie|march[eé]|monnaie|pib|inflation|fiscal)\b/i,
+    keywords(
+      "anatom", "muscl", "os$", "squelett", "articulation", "[eé]nerg", "thermodynam", "chaleur", "g[eé]olog",
+      "tectonique", "volcan", "histoire", "historique", "guerre", "si[eè]cle", "[eé]conom", "march[eé]",
+      "monnaie", "pib$", "inflation", "fiscal",
+    ),
   ],
   [
     "emerald",
-    /\b(krebs|glycolyse|m[eé]tabol|photosynth|calvin|chloroplaste|plante|botan|[eé]colog|[eé]cosyst[eè]me|enzyme|substrat|pyruvate|citrate|oxaloac[eé]tate|fermentation)\b/i,
+    keywords(
+      "krebs$", "glycolys", "m[eé]tabol", "photosynth", "calvin$", "chloroplast", "plante", "v[eé]g[eé]tal",
+      "botani", "[eé]colog", "[eé]cosyst[eè]m", "enzym", "substrat", "pyruvate", "citrate", "oxaloac[eé]tate",
+      "fermentation",
+    ),
   ],
   [
     "slate",
-    /\b(droit|loi|contrat|constitution|jurid|tribunal|math|th[eé]or[eè]me|matrice|fonction|algorithme|complexit[eé]|r[eé]seau|protocole|logique|philosoph)\b/i,
+    keywords(
+      "droit", "lois?$", "contrat", "constitution", "jurid", "tribunal", "math", "th[eé]or[eè]me", "matrice",
+      "fonction", "algorithm", "complexit[eé]", "r[eé]seau", "protocole", "logique", "philosoph",
+    ),
   ],
 ];
 
@@ -208,26 +243,34 @@ export function resolveDiagramPalette(
   return THEME_PALETTES[fallbackOrder[hashString(key) % fallbackOrder.length]];
 }
 
-/** Couleur de chaque nœud selon son groupe, dans la palette du schéma. */
+/**
+ * Couleur de chaque nœud selon son groupe, dans la palette du schéma.
+ * `legend` donne, pour chaque groupe nommé, la couleur réellement utilisée par
+ * ses nœuds (les nœuds sans groupe occupent aussi un index de palette).
+ */
 export function resolveNodeColors(
   spec: Pick<DiagramSpec, "theme" | "title" | "nodes" | "compartments" | "template">,
   contextText?: string,
-): { palette: DiagramPalette; groups: string[]; byNode: Record<string, { color: string; groupIndex: number; group?: string }> } {
+): {
+  palette: DiagramPalette;
+  groups: string[];
+  legend: { name: string; color: string }[];
+  byNode: Record<string, { color: string; groupIndex: number; group?: string }>;
+} {
   const palette = resolveDiagramPalette(spec, contextText);
   const keys: string[] = [];
   const displayNames: string[] = [];
   const byNode: Record<string, { color: string; groupIndex: number; group?: string }> = {};
   for (const n of spec.nodes) {
-    const raw = n.group?.trim() || "";
-    const k = raw.toLowerCase();
+    const k = groupKey(n.group);
     let idx = keys.indexOf(k);
     if (idx < 0) {
       idx = keys.push(k) - 1;
-      displayNames.push(raw);
+      displayNames.push(n.group?.trim() ?? "");
     }
     const gi = idx % palette.groups.length;
     byNode[n.id] = { color: palette.groups[gi], groupIndex: gi, ...(displayNames[idx] ? { group: displayNames[idx] } : {}) };
   }
-  const namedGroups = displayNames.filter(Boolean);
-  return { palette, groups: namedGroups, byNode };
+  const legend = displayNames.flatMap((name, idx) => (name ? [{ name, color: palette.groups[idx % palette.groups.length] }] : []));
+  return { palette, groups: legend.map((l) => l.name), legend, byNode };
 }
