@@ -85,3 +85,26 @@ export const ttsEnv = lazy(
     ELEVENLABS_API_KEY: emptyToUndefined(z.string().min(1).optional()),
   }),
 );
+
+export const youtubeEnv = lazy(
+  z.object({
+    YOUTUBE_API_KEY: z.string().min(1),
+    // Garde-fou maison sous le quota du projet (10 000 unités/jour, search.list = 100 unités).
+    YOUTUBE_SEARCH_DAILY_MAX: emptyToUndefined(z.coerce.number().int().min(0).max(100).default(20)),
+    // Région des contrôles d'intégration et de search.list.
+    YOUTUBE_REGION: emptyToUndefined(z.string().regex(/^[A-Z]{2}$/).default("FR")),
+    // Réflexion de l'analyse vidéo agentique : medium validé en S.1, low à tester (coût de sortie).
+    YOUTUBE_THINKING_LEVEL: emptyToUndefined(z.enum(["low", "medium", "high"]).default("medium")),
+    // Vidéos analysées au plus par concept (0,04 à 0,07 $ chacune).
+    YOUTUBE_MAX_ANALYSES: emptyToUndefined(z.coerce.number().int().min(1).max(4).default(2)),
+    // Pages de 50 vidéos lues par chaîne à chaque rafraîchissement.
+    YOUTUBE_CHANNEL_PAGES: emptyToUndefined(z.coerce.number().int().min(1).max(20).default(4)),
+  }),
+);
+
+export const feedEnv = lazy(
+  z.object({
+    // Capsules générées par extrait YouTube dans le feed (2 = ratio 2:1, 0 = pas de YouTube).
+    FEED_GENERATED_PER_YOUTUBE: emptyToUndefined(z.coerce.number().int().min(0).max(10).default(2)),
+  }),
+);

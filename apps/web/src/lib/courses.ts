@@ -1,6 +1,6 @@
 /** Lectures des cours d'un utilisateur (pages et API). */
 import "server-only";
-import { and, asc, count, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 
 const { courses, chapters, concepts, courseDiagrams, episodes } = schema;
@@ -46,7 +46,7 @@ export async function getCourseOverview(userId: string, courseId: string) {
   });
   if (!course) return null;
 
-  const [rows, conceptCounts, diagramCounts, capsules] = await Promise.all([
+  const [rows, conceptCounts, diagramCounts, capsules, clips] = await Promise.all([
     db
       .select({
         id: chapters.id,
@@ -85,6 +85,20 @@ export async function getCourseOverview(userId: string, courseId: string) {
       .innerJoin(concepts, eq(episodes.conceptId, concepts.id))
       .where(and(eq(episodes.courseId, courseId), eq(episodes.engineType, "generated")))
       .orderBy(asc(concepts.orderIndex)),
+    // Extraits YouTube (moteur 1, phase 4).
+    db
+      .select({
+        id: episodes.id,
+        chapterId: concepts.chapterId,
+        title: episodes.title,
+        status: episodes.status,
+        durationSec: episodes.durationSec,
+        relevanceScore: episodes.relevanceScore,
+      })
+      .from(episodes)
+      .innerJoin(concepts, eq(episodes.conceptId, concepts.id))
+      .where(and(eq(episodes.courseId, courseId), inArray(episodes.engineType, ["youtube_clip", "youtube_short"])))
+      .orderBy(asc(concepts.orderIndex)),
   ]);
   const byChapter = (list: { chapterId: string | null; n: number }[]) =>
     new Map(list.map((r) => [r.chapterId, Number(r.n)]));
@@ -103,6 +117,9 @@ export async function getCourseOverview(userId: string, courseId: string) {
       episodes: capsules
         .filter((e) => e.chapterId === c.id)
         .map((e) => ({ id: e.id, title: e.title, status: e.status, durationSec: e.durationSec, error: e.error })),
+      clips: clips
+        .filter((e) => e.chapterId === c.id)
+        .map((e) => ({ id: e.id, title: e.title, status: e.status, durationSec: e.durationSec, relevanceScore: e.relevanceScore })),
     })),
   };
 }

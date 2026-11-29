@@ -157,6 +157,23 @@ export function CourseView({ initial }: { initial: CourseOverview }) {
                 ))}
               </ul>
             )}
+            {c.status === "ready" && c.clips.length > 0 && (
+              <ul className="flex flex-col gap-1 text-sm">
+                <li className="text-muted">
+                  Extraits YouTube : {c.clips.filter((e) => e.status === "ready").length} pour {c.concepts} concepts
+                </li>
+                {c.clips.map((e) => (
+                  <li key={e.id} className="flex justify-between gap-3">
+                    <Link href={`/episodes/${e.id}`} className="truncate underline underline-offset-2">
+                      <span className="text-red-400">▶</span> {e.title}
+                    </Link>
+                    <span className={`shrink-0 ${e.status === "failed" ? "text-red-400" : "text-muted"}`}>
+                      {e.status === "ready" && e.durationSec ? `${Math.round(e.durationSec)} s` : EPISODE_LABEL[e.status]}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {c.status === "failed" && <p className="text-sm text-red-400">{c.error}</p>}
             {course.status === "ready" && c.status !== "processing" && (
               <button

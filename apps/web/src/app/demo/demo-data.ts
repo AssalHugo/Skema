@@ -7,7 +7,8 @@
 import { buildStoryboard, type PreparedDiagram, type StoryboardDiagram } from "@/lib/episodes/storyboard";
 import { toDiagramSpec } from "@/lib/diagrams/spec";
 import type { EpisodeScript } from "@/lib/episodes/script";
-import type { FeedItem } from "@/lib/feed/types";
+import { mixFeed } from "@/lib/feed/mix";
+import type { FeedItem, GeneratedFeedItem, YoutubeFeedItem } from "@/lib/feed/types";
 import type { WordTimestamp } from "@/lib/storyboard/types";
 import { toSsmlUnits } from "@/lib/tts/ssml";
 
@@ -507,9 +508,11 @@ const CAPSULES: { id: string; chapter: string; durationMs: number; audio: string
  * `generated` : schémas générés déjà mis en page (`demo-diagrams.ts`, côté
  * serveur). Sans eux, leurs scènes passent en texte animé, comme en production.
  */
-export function demoFeed(generated?: Map<string, PreparedDiagram>): FeedItem[] {
+export function demoFeed(generated?: Map<string, PreparedDiagram>): GeneratedFeedItem[] {
   return CAPSULES.map((c) => ({
+    kind: "generated" as const,
     episodeId: c.id,
+    conceptId: c.id,
     title: c.script.title,
     courseTitle: "UE 1 · Biochimie (démo)",
     chapterTitle: c.chapter,
@@ -525,4 +528,38 @@ export function demoFeed(generated?: Map<string, PreparedDiagram>): FeedItem[] {
       seed: c.id,
     }),
   }));
+}
+
+/**
+ * Extrait YouTube de démonstration (moteur 1, phase 4) : le segment validé en
+ * S.1 (« La chaîne respiratoire », pompage des protons par les complexes I, III
+ * et IV, 742 → 824 s), avec un quiz écrit à la main.
+ */
+export const DEMO_YOUTUBE: YoutubeFeedItem = {
+  kind: "youtube",
+  episodeId: "00000000-0000-4000-8000-0000000000b1",
+  conceptId: "00000000-0000-4000-8000-0000000000a1",
+  title: "Les complexes qui pompent les protons",
+  courseTitle: "UE 1 · Biochimie (démo)",
+  chapterTitle: "Chapitre 3 · Métabolisme énergétique",
+  progress: null,
+  clip: {
+    videoId: "Ul9W-CvCRYA",
+    startSec: 742,
+    endSec: 824,
+    isShort: false,
+    channelTitle: "Bio Logique",
+    language: "fr",
+    quiz: {
+      question: "Quel complexe de la chaîne respiratoire ne pompe PAS de protons ?",
+      choices: ["Le complexe I", "Le complexe II", "Le complexe III", "Le complexe IV"],
+      correctIndex: 1,
+      explanation: "Le complexe II (succinate déshydrogénase) transfère ses électrons à l'ubiquinone sans pomper de protons ; les complexes I, III et IV pompent vers l'espace intermembranaire.",
+    },
+  },
+};
+
+/** Feed de la démo : capsules générées et extrait YouTube, mélangés en 2:1 comme en production. */
+export function demoMixedFeed(generated?: Map<string, PreparedDiagram>): FeedItem[] {
+  return mixFeed<FeedItem>(demoFeed(generated), [DEMO_YOUTUBE], 2);
 }

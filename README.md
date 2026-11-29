@@ -37,6 +37,8 @@ Commandes utiles (depuis la racine) :
 | `pnpm db:generate --name <nom>` | Nouvelle migration après modification de `schema.ts` |
 | `pnpm --filter web check:r2` | Upload pré-signé + upload serveur + lecture publique sur R2 |
 | `pnpm --filter web check:gemini [quality\|bulk\|lite]` | Appel `generateStructured()` et ligne `ai_usage` (~0,001 $) |
+| `pnpm --filter web check:youtube channels` | Résout les chaînes de `channels.json` (signale les handles introuvables) |
+| `pnpm --filter web check:youtube segment [videoId] ["concept"]` | Analyse agentique en réflexion `low` puis `medium` (défaut : vidéo de S.1), ~0,1 $ |
 | `pnpm --filter web test` | Tests unitaires TypeScript (`node:test` via tsx) |
 | `pnpm dlx trigger.dev@4.8.8 dev` (depuis `apps/web`) | Exécute les tâches Trigger.dev en local |
 
@@ -57,7 +59,41 @@ cd services/gcp-worker && python -m venv .venv && .venv/bin/pip install -r requi
    ```
    Conseillé : règle de cycle de vie qui supprime `_checks/` après 1 jour.
 4. **Better Auth** : `BETTER_AUTH_SECRET=$(openssl rand -base64 32)`. Google OAuth facultatif (redirect URI `<BETTER_AUTH_URL>/api/auth/callback/google`).
-5. **Trigger.dev** : créer le projet, renseigner `TRIGGER_PROJECT_REF` et `TRIGGER_SECRET_KEY`. Dans les variables d'environnement du projet Trigger.dev, recopier `DATABASE_URL`, `R2_*`, `GEMINI_*`, `GCP_WORKER_URL`, `GCP_WORKER_SECRET`, `PDF_EXTRACTOR` et `TTS_*` (les tâches tournent chez Trigger.dev, pas sur Vercel).
+5. **Trigger.dev** : créer le projet, renseigner `TRIGGER_PROJECT_REF` et `TRIGGER_SECRET_KEY`. Dans les variables d'environnement du projet Trigger.dev, recopier `DATABASE_URL`, `R2_*`, `GEMINI_*`, `GCP_WORKER_URL`, `GCP_WORKER_SECRET`, `PDF_EXTRACTOR`, `TTS_*` et `YOUTUBE_*` (les tâches tournent chez Trigger.dev, pas sur Vercel).
+
+## Phase 4 — curation YouTube (moteur 1)
+
+```
+ingest-chapter ──batchTrigger──▶ curate-youtube (un concept, file curate-youtube, 3 en parallèle)
+    ├─ refresh-youtube-channels (1×/jour, clé d'idempotence quotidienne partagée par tous les runs)
+    │    channels.json (20 chaînes FR/EN) → youtube_channels (handle → UC… → playlist uploads, 1 à 2 unités)
+    │    playlistItems.list (4 pages de 50) + videos.list par lots de 50 → youtube_videos_cache (expires_at +30 j)
+    ├─ termes FR + EN du concept (LITE) → préfiltre SQL du cache (ILIKE) → tri lexical (titre ×3, tags ×2, description ×1)
+    │    └─ aucun candidat sérieux → search.list (100 unités) : plafond YOUTUBE_SEARCH_DAILY_MAX / 24 h,
+    │       jamais deux fois la même requête en 30 j, résultats ajoutés au cache (source « search »)
+    ├─ tri des 12 meilleurs candidats (LITE) → analyse vidéo agentique (QUALITY, v1beta, video/*, AGENTIC)
+    │    des YOUTUBE_MAX_ANALYSES premiers : { found, startSec, endSec, summaryTitle, relevanceScore, quiz }
+    │    refus si found=false, pertinence < 0,6, quiz absent ou segment hors 25–180 s (resserré à 180 s)
+    └─ episodes youtube_clip | youtube_short (un par concept, index unique partiel), quiz mélangé, trace dans metrics
+youtube-maintenance (04:00 UTC) : purge du cache > 30 j, rafraîchissement des chaînes, revérification des vidéos des
+    extraits prêts (supprimées / privées / non intégrables → épisode failed, attribution rafraîchie)
+feed : 2 capsules générées : 1 extrait (FEED_GENERATED_PER_YOUTUBE), l'extrait d'un concept déjà vu en priorité
+```
+
+- **Lecteur** : `YouTubeSegmentPlayer.tsx` — iframe `youtube-nocookie` (`playsinline: 1`, `rel: 0`, `start`/`end`, `controls: 0`, `fs: 0`), lecture seulement si la carte est active **et** visible à ≥ 75 % (IntersectionObserver), pause dès qu'elle ne l'est plus, `<audio>` partagé mis en pause à l'activation : jamais deux sons. Stratégie de S.4 : `unMute()` + `playVideo()` après le swipe, bouton « Activer le son » si la vidéo ne joue pas ou reste muette après 1,5 s ; 1re carte YouTube lancée dans le geste « Lancer la session » (l'`<audio>` est déverrouillé avec un WAV muet). Arrêt strict à `endSec`, quiz, « Revoir », sous-titres FR forcés pour les vidéos en anglais.
+- **Erreurs** : `onError` → carte retirée du feed ; 100 / 101 / 150 → `POST /api/episodes/<id>/unavailable` (épisode `failed`, vidéo marquée non intégrable dans le cache).
+- **Contrôle** : `/courses/<id>` liste les extraits par chapitre ; `/episodes/<id>` montre l'extrait, son quiz et la trace (termes, candidats, `search.list` utilisé ou non, analyses avec latence, tokens et coût) ; « Relancer la curation » (`/api/episodes/<id>/regenerate`). Quota : lignes `ai_usage` `provider = youtube` (`metadata.quotaUnits`), tâches `youtube.refresh`, `youtube.search`, `youtube.recheck`.
+- **Démo** : `/demo` contient l'extrait de S.1 (`Ul9W-CvCRYA`, 742 → 824 s) en 3e position.
+- **Sans `YOUTUBE_API_KEY`** : `curate-youtube` s'arrête sans erreur, le feed reste 100 % généré.
+- Migration : `pnpm db:migrate` applique `0004_youtube_curation.sql` (table `youtube_channels`, colonnes `channel_title`, `description`, `tags`, `published_at`, `source` du cache, index unique `episodes_youtube_concept_uq`) puis `0005_youtube_player_blocked.sql` (colonne `player_blocked_at` : une vidéo refusée par le lecteur reste non intégrable malgré les rafraîchissements).
+
+### Phase 4 — critères de fin
+
+- [ ] Clé `YOUTUBE_API_KEY` (restreinte à YouTube Data API v3) et variables `YOUTUBE_*` recopiées dans Trigger.dev ; quota de 10 000 unités/jour (100 `search.list`) confirmé dans la console GCP
+- [ ] `pnpm --filter web check:youtube channels` : handles de `channels.json` tous résolus (corriger ceux signalés ✘)
+- [ ] `pnpm --filter web check:youtube segment` : comparer `low` et `medium` (bornes, coût) et fixer `YOUTUBE_THINKING_LEVEL`
+- [ ] Sur un chapitre de 10 concepts : au plus 2 à 3 `search.list` (`select count(*) from ai_usage where task = 'youtube.search'`)
+- [ ] Sur téléphone (`/demo` puis un vrai cours) : pas de superposition audio, pas de plein écran forcé, bouton « Activer le son » fonctionnel si iOS bloque le son
 
 ## Phase 3.5 — schémas 2D générés
 
@@ -151,7 +187,7 @@ POST /api/chapters/<id>/generate ──▶ ingest-chapter          (à la demand
     ├─ extract-batch-figures × lots (file gemini-vision, 4 en parallèle)
     │     Gemini Vision (boîtes 0..1000) → /crop-bboxes → WebP sur R2 → course_diagrams
     ├─ 8 à 20 concepts (modèle QUALITY, Zod) avec diagram_ids → concepts
-    └─ batchTrigger generate-episode + curate-youtube        (points d'entrée des phases 2 et 4)
+    └─ batchTrigger generate-episode + curate-youtube        (moteurs 2 et 1)
 ```
 
 - **Chapitres** : signets du PDF (en descendant d'un niveau si un chapitre dépasse 60 pages), sinon titres « Chapitre 2 », « Partie III »… en grande police, sinon tranches de ~25 pages. Les chapitres de moins de 3 pages sont fusionnés avec leur voisin ; les plus longs sans sous-signets sont coupés en parties de ≤ 30 pages.

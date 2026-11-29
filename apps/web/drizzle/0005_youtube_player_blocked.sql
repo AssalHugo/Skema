@@ -1,0 +1,1 @@
+ALTER TABLE "youtube_videos_cache" ADD COLUMN "player_blocked_at" timestamp with time zone;
