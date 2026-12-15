@@ -239,7 +239,7 @@ export function cameraPlans(scenes: readonly StoryboardScene[]): (CameraPlan | n
  * null : deux scènes consécutives de même clé partagent un seul travelling.
  */
 export function diagramKey(scene: StoryboardScene): string | null {
-  if (scene.visualType === "diagram" && scene.diagramUrl) return scene.diagramUrl;
+  if ((scene.visualType === "diagram" || scene.visualType === "illustration") && scene.diagramUrl) return scene.diagramUrl;
   if (scene.visualType === "generated_diagram" && scene.generatedDiagramId) return `generated:${scene.generatedDiagramId}`;
   return null;
 }
@@ -379,6 +379,7 @@ export function renderKey(
   const scene = sb.scenes[si];
   let step = 0;
   if (scene?.visualType === "comparison_card") step = Math.floor(sceneProgress(scene, t) * 20);
+  else if (scene?.visualType === "micro_scene") step = Math.floor(t / 33);
   else if (scene?.visualType === "generated_diagram") {
     const diagram = findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId);
     if (diagram) step = revealStep(diagram, t);

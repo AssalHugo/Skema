@@ -9,11 +9,20 @@ import { displayText } from "@/lib/tts/ssml";
 import { DIAGRAM_ICONS } from "./icons";
 import { DIAGRAM_THEMES } from "./themes";
 
-export const DIAGRAM_TEMPLATES = ["pathway", "cycle", "stages", "compartments", "hierarchy"] as const satisfies readonly DiagramTemplate[];
+export const DIAGRAM_TEMPLATES = [
+  "pathway",
+  "cycle",
+  "stages",
+  "compartments",
+  "hierarchy",
+  "equation",
+  "scale",
+] as const satisfies readonly DiagramTemplate[];
 export const DIAGRAM_NODE_ROLES = ["start", "end"] as const satisfies readonly DiagramNodeRole[];
 export const DIAGRAM_EDGE_KINDS = ["normal", "inhibit", "reversible", "transport"] as const satisfies readonly DiagramEdgeKind[];
 export const DIAGRAM_NODES = { min: 2, max: 12 } as const;
 export const DIAGRAM_LABEL_MAX = 40;
+export const DIAGRAM_FORMULA_MAX = 60;
 export const DIAGRAM_EDGE_LABEL_MAX = 24;
 export const DIAGRAM_BADGE_MAX = 16;
 export const DIAGRAM_SUBLABEL_MAX = 32;
@@ -27,7 +36,7 @@ export const DiagramSpecInput = z.object({
   template: z
     .enum(DIAGRAM_TEMPLATES)
     .describe(
-      "pathway = flux/cascade ; cycle = boucle fermée ; stages = étapes numérotées ; compartments = boîtes imbriquées (organites/zones) ; hierarchy = arbre de classification",
+      "pathway = flux/cascade ; cycle = boucle fermée ; stages = étapes numérotées ; compartments = boîtes imbriquées ; hierarchy = arbre ; equation = formule clé + termes annotés ; scale = échelle graduée / ordres de grandeur / pénétration",
     ),
   theme: z
     .enum(DIAGRAM_THEMES)
@@ -36,6 +45,12 @@ export const DiagramSpecInput = z.object({
       "Palette adaptée au thème du cours (varier ! ne pas mettre emerald partout) : emerald (métabolisme/écologie), ocean (cellule/chimie/physique), violet (génétique/neuro/pharma), amber (énergie/anatomie/éco/histoire), rose (cardio/immuno/signalisation), slate (maths/droit/général)",
     ),
   title: z.string().nullable().describe("Titre court du schéma (40 caractères max), ou null"),
+  formula: z
+    .string()
+    .nullish()
+    .describe(
+      `Uniquement pour template = equation : la formule ou équation clé exacte (${DIAGRAM_FORMULA_MAX} caractères max, ex. 'Ec = ΔE - El' ou 'T = ln(2) / λ'), sinon null`,
+    ),
   summary: z
     .array(z.string())
     .max(DIAGRAM_SUMMARY_MAX)
@@ -61,8 +76,14 @@ export const DiagramSpecInput = z.object({
         badge: z.string().nullish().describe(`Mini-repère court sous le libellé (${DIAGRAM_BADGE_MAX} car. max, ex. '6 C', '+2 ATP', '~1 ms'), ou null`),
         sublabel: z.string().nullish().describe(`Court sous-libellé (${DIAGRAM_SUBLABEL_MAX} car. max, utile sur stages), ou null`),
         role: z.enum(DIAGRAM_NODE_ROLES).nullish().describe("start ou end pour mettre en forme pilule l'entrée/sortie, sinon null"),
-        icon: z.enum(DIAGRAM_ICONS).nullish().describe("Icône optionnelle parmi la liste fermée (utile sur stages), sinon null"),
+        icon: z.enum(DIAGRAM_ICONS).nullish().describe("Icône optionnelle parmi la liste fermée (utile sur stages/scale/equation), sinon null"),
         compartmentId: z.string().nullish().describe("Pour template = compartments : id du compartiment contenant ce nœud, sinon null"),
+        scaleValue: z
+          .number()
+          .min(0)
+          .max(100)
+          .nullish()
+          .describe("Uniquement pour template = scale : position/amplitude relative de 0 à 100 pour la barre proportionnelle, sinon null"),
       }),
     )
     .min(DIAGRAM_NODES.min)
@@ -89,6 +110,13 @@ export const normalizeRef = (ref: string) => ref.trim().toUpperCase();
  */
 export function diagramSpecIssues(d: DiagramSpecInput): string[] {
   const issues: string[] = [];
+  if (d.template === "equation") {
+    const formula = d.formula ? displayText(d.formula).trim() : "";
+    if (!formula) issues.push("gabarit equation sans formule");
+    else if (formula.length > DIAGRAM_FORMULA_MAX) {
+      issues.push(`formule trop longue (${formula.length} > ${DIAGRAM_FORMULA_MAX})`);
+    }
+  }
   const compIds = new Set<string>();
   const compParent = new Map<string, string | null | undefined>();
   for (const c of d.compartments ?? []) {
@@ -156,6 +184,7 @@ export function toDiagramSpec(d: DiagramSpecInput): DiagramSpec {
     template: d.template,
     ...(d.theme ? { theme: d.theme } : {}),
     ...(clip(d.title, DIAGRAM_LABEL_MAX) ? { title: clip(d.title, DIAGRAM_LABEL_MAX) } : {}),
+    ...(clip(d.formula, DIAGRAM_FORMULA_MAX) ? { formula: clip(d.formula, DIAGRAM_FORMULA_MAX) } : {}),
     ...(summary.length ? { summary } : {}),
     ...(compartments.length ? { compartments } : {}),
     nodes: d.nodes.map((n) => ({
@@ -167,6 +196,9 @@ export function toDiagramSpec(d: DiagramSpecInput): DiagramSpec {
       ...(n.role ? { role: n.role } : {}),
       ...(n.icon ? { icon: n.icon } : {}),
       ...(n.compartmentId ? { compartmentId: n.compartmentId } : {}),
+      ...(typeof n.scaleValue === "number" && Number.isFinite(n.scaleValue)
+        ? { scaleValue: Math.min(100, Math.max(0, Math.round(n.scaleValue))) }
+        : {}),
     })),
     edges: d.edges.map((e) => ({
       from: e.from,

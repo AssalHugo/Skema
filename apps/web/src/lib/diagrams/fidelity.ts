@@ -29,12 +29,12 @@ export const FidelityReport = z.object({
       elements: z
         .array(
           z.object({
-            key: z.string().describe("Clé de l'élément telle que listée (title, summary:0, compartment:<id>…)"),
-            attested: z.boolean().describe("true si le cours atteste ce titre, ce bilan ou ce compartiment"),
+            key: z.string().describe("Clé de l'élément telle que listée (summary:0, compartment:<id>…)"),
+            attested: z.boolean().describe("true si le cours atteste ce bilan ou ce compartiment"),
             evidence: z.string().nullable(),
           }),
         )
-        .describe("Titre, bilans et compartiments du schéma ; [] s'il n'y en a aucun"),
+        .describe("Bilans et compartiments du schéma ; [] s'il n'y en a aucun"),
     }),
   ),
 });
@@ -44,20 +44,20 @@ export interface FidelityVerdict {
   ok: boolean;
   unsupportedNodes: string[];
   unsupportedEdges: string[];
-  /** Titre, bilans (`summary:i`) et compartiments (`compartment:<id>`) non attestés. */
+  /** Bilans (`summary:i`) et compartiments (`compartment:<id>`) non attestés (le titre de synthèse n'est pas vérifié). */
   unsupportedElements: string[];
 }
 
-/** Éléments du schéma autres que nœuds et liens, vérifiés eux aussi : titre, bilans, compartiments. */
+/** Éléments du schéma autres que nœuds et liens, vérifiés eux aussi : bilans et compartiments. */
 export function fidelityElements(spec: DiagramSpec): { key: string; text: string }[] {
   return [
-    ...(spec.title ? [{ key: "title", text: `titre « ${spec.title} »` }] : []),
+    ...(spec.formula ? [{ key: "formula", text: `formule « ${spec.formula} »` }] : []),
     ...(spec.summary ?? []).map((s, i) => ({ key: `summary:${i}`, text: `bilan « ${s} »` })),
     ...(spec.compartments ?? []).map((c) => ({ key: `compartment:${c.id}`, text: `compartiment « ${c.label} »` })),
   ];
 }
 
-export const FIDELITY_SYSTEM = `Tu es relecteur scientifique. Tu vérifies, élément par élément, qu'un schéma est fidèle à un extrait de cours universitaire. Tu es strict : un élément n'est attesté que si le texte fourni le mentionne (mot exact, synonyme ou forme abrégée évidente) ; une relation n'est attestée que si le texte la décrit, dans ce sens. Tes connaissances générales ne comptent pas.`;
+export const FIDELITY_SYSTEM = `Tu es relecteur scientifique. Tu vérifies, élément par élément, qu'un schéma est fidèle à un extrait de cours universitaire. Tu es strict sur les faits, entités et valeurs : un élément n'est attesté que si le texte fourni le mentionne (mot exact, synonyme ou forme abrégée évidente). Une relation (A → B) est attestée si le texte décrit ce lien dans ce sens : pour un flux ou un cycle, A mène à, produit ou agit sur B ; pour une hiérarchie ou une composition (template hierarchy), le texte indique que A contient, regroupe, se compose de ou se décline en B (ex. « nucléons » composé de « protons », « nucléide » regroupant « isotopes »). Tes connaissances générales ne comptent pas.`;
 
 export function fidelityPrompt(
   source: { page: number; text: string }[],
@@ -90,7 +90,7 @@ ${text}
 Schémas à vérifier :
 ${listing}
 
-Pour CHAQUE schéma (même ref), renvoie TOUS ses nœuds (même id), TOUS ses liens (mêmes from/to) et TOUS ses éléments (même clé : titre, bilans chiffrés, compartiments), avec attested = true ou false et une courte citation du cours quand c'est attesté. Les badges, sous-libellés et étiquettes de liens font partie de l'élément qui les porte : un chiffre ou un terme non attesté rend l'élément non attesté.`;
+Pour CHAQUE schéma (même ref), renvoie TOUS ses nœuds (même id), TOUS ses liens (mêmes from/to) et TOUS ses éléments (même clé : bilans chiffrés, compartiments), avec attested = true ou false et une courte citation du cours quand c'est attesté. Les badges, sous-libellés et étiquettes de liens font partie de l'élément qui les porte : un chiffre ou un terme non attesté rend l'élément non attesté.`;
 }
 
 /** Verdict d'un schéma : un élément absent du rapport compte comme non attesté. */

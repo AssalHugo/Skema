@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { EpisodeScript, annotatedScript, scriptPrompt } from "@/lib/episodes/script";
 import { buildStoryboard } from "@/lib/episodes/storyboard";
+import { renderKey } from "@/lib/player/timeline";
 import { toSsmlUnits } from "@/lib/tts/ssml";
 import {
   MICRO_SCENE_PRESETS,
@@ -256,5 +257,43 @@ describe("micro-scènes paramétriques (Piste 4)", () => {
     for (const preset of MICRO_SCENE_PRESETS) {
       assert.match(prompt, new RegExp(preset));
     }
+  });
+
+  it("renderKey avance entre deux mots pendant une micro_scene pour animer le SVG à ~30 i/s", () => {
+    const keyA = renderKey(
+      {
+        scenes: [
+          {
+            id: "s1",
+            startMs: 0,
+            endMs: 4000,
+            startWord: 0,
+            endWord: 1,
+            visualType: "micro_scene",
+            microScene: { preset: "atom_zoom" },
+          },
+        ],
+        wordTimings: [{ word: "Atome", startMs: 0, endMs: 4000 }],
+      },
+      100,
+    );
+    const keyB = renderKey(
+      {
+        scenes: [
+          {
+            id: "s1",
+            startMs: 0,
+            endMs: 4000,
+            startWord: 0,
+            endWord: 1,
+            visualType: "micro_scene",
+            microScene: { preset: "atom_zoom" },
+          },
+        ],
+        wordTimings: [{ word: "Atome", startMs: 0, endMs: 4000 }],
+      },
+      200,
+    );
+    assert.notEqual(keyA, keyB);
   });
 });

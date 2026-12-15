@@ -63,6 +63,54 @@ const DEFAULT_CAMERA: CameraMotion = { fromScale: 1, toScale: 1.25, focusX: 50, 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
+const DANGLING_FR_WORDS = new Set([
+  "de", "du", "des", "le", "la", "les", "un", "une", "et", "ou",
+  "à", "en", "par", "pour", "avec", "donc", "mais", "car", "qui",
+  "que", "dans", "sur", "au", "aux", "son", "sa", "ses", "ce", "cet", "cette",
+]);
+
+/** Coupe un texte proprement à la frontière de mot sans troncature brutale (« … » uniquement si un mot seul dépasse max). */
+export function clipHighlight(text: string | null | undefined, max = 44): string | undefined {
+  if (!text) return undefined;
+  const clean = displayText(text).replace(/\s+/g, " ").trim();
+  if (!clean) return undefined;
+  if (clean.length <= max) return clean;
+  const words = clean.split(" ");
+  const kept: string[] = [];
+  let len = 0;
+  for (const w of words) {
+    const nextLen = len ? len + 1 + w.length : w.length;
+    if (nextLen > max) break;
+    kept.push(w);
+    len = nextLen;
+  }
+  if (!kept.length) return `${clean.slice(0, max - 1).trimEnd()}…`;
+  while (kept.length > 2 && DANGLING_FR_WORDS.has(kept[kept.length - 1].toLowerCase().replace(/[,;:.!?…]+$/u, ""))) {
+    kept.pop();
+  }
+  return kept.join(" ").replace(/[,;:]+$/u, "").trim();
+}
+
+/**
+ * Repli propre pour `kinetic_text` quand `highlightText` est absent :
+ * réutilise `calloutLabel` si présent, sinon extrait la 1re phrase ou proposition
+ * courte (≤ max car.) sans troncature brutale au milieu d'un mot.
+ */
+export function fallbackHighlight(narration: string, calloutLabel?: string, max = 44): string | undefined {
+  if (calloutLabel?.trim()) return clipHighlight(calloutLabel, max);
+  const clean = displayText(narration).replace(/\s+/g, " ").trim();
+  if (!clean) return undefined;
+  const firstSentence = clean.split(/(?<=[.!?…])\s+/u)[0]?.trim() ?? clean;
+  if (firstSentence.length <= max) return firstSentence;
+  const clauses = firstSentence
+    .split(/[,;:]\s+|\s+[—–-]\s+/u)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const shortClause = clauses.find((c) => c.length >= 8 && c.length <= max);
+  if (shortClause) return shortClause.replace(/[,;:]+$/u, "").trim();
+  return clipHighlight(clauses[0] ?? firstSentence, max);
+}
+
 /** Texte affiché propre (annotations éventuelles résolues), tronqué. */
 function label(text: string | null | undefined, max: number): string | undefined {
   if (!text) return undefined;
@@ -161,6 +209,8 @@ export interface BuildStoryboardInput {
   diagrams: Map<string, StoryboardDiagram>;
   /** Schémas générés retenus (fidélité vérifiée, mise en page faite), par référence (G1, G2…). */
   generatedDiagrams?: Map<string, PreparedDiagram>;
+  /** Illustrations IA générées (index de scène 0..N-1 → image sur R2). */
+  illustrations?: Map<number, StoryboardDiagram>;
   wordTimings: WordTimestamp[];
   durationMs: number;
   audioUrl: string;
@@ -184,6 +234,7 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
     const diagram = s.diagramRef ? input.diagrams.get(normalizeRef(s.diagramRef)) : undefined;
     const generatedRef = s.generatedDiagramRef ? normalizeRef(s.generatedDiagramRef) : undefined;
     const generated = generatedRef ? input.generatedDiagrams?.get(generatedRef) : undefined;
+    const illustration = input.illustrations?.get(i);
     const rawComparison = s.comparison
       ? {
           leftTitle: label(s.comparison.leftTitle, 40) ?? "",
@@ -196,12 +247,13 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       rawComparison && rawComparison.leftItems.length && rawComparison.rightItems.length ? rawComparison : undefined;
     const microScene = s.visualType === "micro_scene" ? normalizeMicroSceneSpec(s.microScene) : undefined;
 
-    // Visuel demandé mais inutilisable (schéma inconnu, micro-scène invalide, comparaison vide) → texte animé.
+    // Visuel demandé mais inutilisable (schéma inconnu, micro-scène invalide, illustration absente, comparaison vide) → texte animé.
     let visualType: VisualType = s.visualType;
     if (visualType === "diagram" && !diagram) visualType = "kinetic_text";
     // Schéma généré absent, refusé par la vérification de fidélité ou sans mise en page → texte animé.
     if (visualType === "generated_diagram" && !generated) visualType = "kinetic_text";
     if (visualType === "micro_scene" && !microScene) visualType = "kinetic_text";
+    if (visualType === "illustration" && !illustration) visualType = "kinetic_text";
     if (visualType === "comparison_card" && !comparison) visualType = "kinetic_text";
 
     const scene: StoryboardScene = {
@@ -212,7 +264,7 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       endWord: r.end,
       visualType,
       calloutLabel: label(s.calloutLabel, 40),
-      highlightText: label(s.highlightText, 40),
+      highlightText: clipHighlight(s.highlightText, 44),
     };
     if (visualType === "diagram" && diagram) {
       Object.assign(scene, {
@@ -220,6 +272,15 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
         diagramUrl: diagram.url,
         diagramWidth: diagram.width,
         diagramHeight: diagram.height,
+        cameraMotion: normalizeCamera(s.camera),
+      });
+    }
+    if (visualType === "illustration" && illustration) {
+      Object.assign(scene, {
+        diagramId: illustration.id,
+        diagramUrl: illustration.url,
+        diagramWidth: illustration.width,
+        diagramHeight: illustration.height,
         cameraMotion: normalizeCamera(s.camera),
       });
     }
@@ -236,10 +297,10 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
     if (visualType === "comparison_card") scene.comparison = comparison;
     if (visualType === "micro_scene" && microScene) scene.microScene = microScene;
     if (visualType === "kinetic_text" && !scene.highlightText) {
-      // Repli : valeur clé de la micro-scène éventuelle, sinon première phrase de la scène.
+      // Repli : valeur clé de la micro-scène éventuelle, sinon calloutLabel ou segment court de la scène.
       scene.highlightText =
         label(s.microScene?.primaryValue ?? s.microScene?.accentLabel, 40) ??
-        label(displayText(s.narration).split(/(?<=[.!?…])\s/u)[0], 40);
+        fallbackHighlight(s.narration, scene.calloutLabel);
     }
     return scene;
   });

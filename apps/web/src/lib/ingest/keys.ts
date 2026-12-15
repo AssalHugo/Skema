@@ -11,6 +11,9 @@ export const courseKeys = {
   /** Voix-off d'une capsule générée (une clé par génération : immuable, cache long). */
   episodeAudio: (courseId: string, episodeId: string, version: string) =>
     `courses/${courseId}/episodes/${episodeId}/${version}.mp3`,
+  /** Illustration IA d'une scène (immuable, cache long). */
+  episodeIllustration: (courseId: string, episodeId: string, sceneIndex: number, version: string, ext = "png") =>
+    `courses/${courseId}/episodes/${episodeId}/illu-s${sceneIndex + 1}-${version}.${ext}`,
 };
 
 export const SLIDE_EXTENSIONS = ["pptx", "ppt", "odp"] as const;

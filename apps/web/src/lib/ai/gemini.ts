@@ -385,3 +385,80 @@ export async function deleteGeminiFile(name: string): Promise<void> {
 export function filePart(file: GeminiFileRef): Part {
   return createPartFromUri(file.uri, file.mimeType);
 }
+
+export interface GenerateImageOptions extends UsageContext {
+  prompt: string;
+  model?: string;
+  aspectRatio?: "1:1" | "3:4" | "4:3" | "9:16" | "16:9";
+  apiVersion?: "v1" | "v1beta";
+}
+
+export interface GeneratedImageResult {
+  buffer: Buffer;
+  mimeType: string;
+  width: number;
+  height: number;
+  model: string;
+  costUsd: number;
+  tokens: TokenCounts;
+}
+
+/** Lit les dimensions PNG/JPEG d'un buffer binaire, avec repli 1024×1024. */
+export function parseImageDimensions(buf: Buffer): { width: number; height: number } {
+  // PNG : signature 8 octets + IHDR (4 len + "IHDR" + 4 width + 4 height)
+  if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.toString("ascii", 12, 16) === "IHDR") {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  // JPEG : marqueurs SOF0..SOF3
+  if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) break;
+      const marker = buf[i + 1];
+      const len = buf.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xc3) {
+        return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+      }
+      if (len < 2) break;
+      i += 2 + len;
+    }
+  }
+  return { width: 1024, height: 1024 };
+}
+
+/**
+ * Génère une illustration statique via Gemini (`responseModalities: ["IMAGE"]`),
+ * en respectant le garde-fou budgétaire et la journalisation `ai_usage`.
+ */
+export async function generateImage(opts: GenerateImageOptions): Promise<GeneratedImageResult> {
+  await assertWithinBudget();
+  const model = opts.model ?? geminiEnv().GEMINI_MODEL_IMAGE;
+  const ai = getGemini(opts.apiVersion);
+  const response = await ai.models.generateContent({
+    model,
+    contents: opts.prompt,
+    config: {
+      responseModalities: ["IMAGE"],
+      imageConfig: { aspectRatio: opts.aspectRatio ?? "1:1" },
+    },
+  });
+
+  const { costUsd, tokens } = await logGeminiUsage(model, response.usageMetadata, {
+    task: opts.task,
+    courseId: opts.courseId,
+    chapterId: opts.chapterId,
+    episodeId: opts.episodeId,
+    metadata: { ...opts.metadata, aspectRatio: opts.aspectRatio ?? "1:1" },
+  });
+
+  const parts = response.candidates?.[0]?.content?.parts ?? [];
+  const imgPart = parts.find((p) => p.inlineData?.data);
+  if (!imgPart?.inlineData?.data) {
+    throw new Error(`Aucune image renvoyée par ${model} (${opts.task})`);
+  }
+
+  const buffer = Buffer.from(imgPart.inlineData.data, "base64");
+  const mimeType = imgPart.inlineData.mimeType ?? "image/png";
+  const { width, height } = parseImageDimensions(buffer);
+  return { buffer, mimeType, width, height, model, costUsd, tokens };
+}
