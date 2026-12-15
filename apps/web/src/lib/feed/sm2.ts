@@ -59,10 +59,11 @@ export function nextSm2State(
     };
   }
 
-  // Progression seule (sans réponse au quiz) : on planifie à +1 j la première fois qu'on termine.
+  // Progression seule (sans réponse au quiz) : on planifie à +1 j la première fois qu'on termine,
+  // sans incrémenter `reviewCount` pour que le premier quiz reste sur l'intervalle initial (1 j).
   if (prev.nextReviewAt === null && (outcome.watchedPct ?? 0) >= 90) {
     return {
-      reviewCount: Math.max(1, prev.reviewCount),
+      reviewCount: prev.reviewCount,
       intervalDays: Math.max(1, prev.intervalDays),
       easeFactor: prev.easeFactor,
       nextReviewAt: new Date(now.getTime() + DAY_MS),

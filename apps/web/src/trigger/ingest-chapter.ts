@@ -322,16 +322,18 @@ export const ingestChapter = schemaTask({
         .from(courseDiagrams)
         .where(eq(courseDiagrams.chapterId, chapterId))
         .orderBy(asc(courseDiagrams.pageNumber));
-      const extracted = await extractConcepts({
-        courseId: course.id,
-        chapterId,
-        chapterTitle: chapter.title,
-        pageStart: chapter.pageStart,
-        pageEnd: chapter.pageEnd,
-        discipline,
-        files: batches.map((b, i) => ({ file: files[i], pageStart: b.pageStart, pageEnd: b.pageEnd })),
-        diagrams,
-      });
+      const extracted = await abortIfPermanent(() =>
+        extractConcepts({
+          courseId: course.id,
+          chapterId,
+          chapterTitle: chapter.title,
+          pageStart: chapter.pageStart,
+          pageEnd: chapter.pageEnd,
+          discipline,
+          files: batches.map((b, i) => ({ file: files[i], pageStart: b.pageStart, pageEnd: b.pageEnd })),
+          diagrams,
+        }),
+      );
       if (!extracted.concepts.length) throw new Error("Aucun concept extrait de ce chapitre");
       const inserted = await db
         .insert(concepts)

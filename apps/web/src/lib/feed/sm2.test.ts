@@ -39,13 +39,18 @@ describe("répétition espacée SM-2 (phase 5)", () => {
     assert.equal(s.easeFactor, 1.3);
   });
 
-  it("planifie +1 j quand une capsule est terminée sans quiz, sans écraser une échéance existante", () => {
+  it("planifie +1 j quand une capsule est terminée sans quiz, sans écraser une échéance existante ni fausser le 1er quiz", () => {
     const first = nextSm2State(INITIAL_SM2_STATE, { watchedPct: 95 }, t0);
+    assert.equal(first.reviewCount, 0);
     assert.equal(first.intervalDays, 1);
     assert.equal(first.nextReviewAt?.toISOString(), "2026-12-16T10:00:00.000Z");
 
     const later = new Date("2026-12-16T08:00:00Z");
     const unchanged = nextSm2State(first, { watchedPct: 100 }, later);
     assert.deepEqual(unchanged, first);
+
+    const afterFirstQuiz = nextSm2State(first, { quizCorrect: true }, t0);
+    assert.equal(afterFirstQuiz.reviewCount, 1);
+    assert.equal(afterFirstQuiz.intervalDays, 1);
   });
 });

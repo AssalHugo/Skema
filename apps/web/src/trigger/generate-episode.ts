@@ -118,14 +118,16 @@ export const generateEpisode = schemaTask({
         ? [{ text: `Schéma S${i + 1} :` }, { inlineData: { mimeType: "image/webp", data: Buffer.from(d.image).toString("base64") } }]
         : [],
     );
-    const script = await generateStructured(EpisodeScript, {
-      task: "episode.script",
-      tier: "quality",
-      systemInstruction: SCRIPT_SYSTEM,
-      contents: [{ role: "user", parts: [...imageParts, { text: prompt }] }],
-      ...ctx,
-      metadata: { conceptId, diagrams: diagrams.length, sourcePages: sourceText.length },
-    });
+    const script = await abortIfPermanent(() =>
+      generateStructured(EpisodeScript, {
+        task: "episode.script",
+        tier: "quality",
+        systemInstruction: SCRIPT_SYSTEM,
+        contents: [{ role: "user", parts: [...imageParts, { text: prompt }] }],
+        ...ctx,
+        metadata: { conceptId, diagrams: diagrams.length, sourcePages: sourceText.length },
+      }),
+    );
     const words = scriptWordCount(script.data.scenes);
     if (words < SCRIPT_WORDS.min || words > SCRIPT_WORDS.max) {
       logger.warn("Longueur du script hors cible", { words, target: SCRIPT_WORDS });
@@ -137,10 +139,12 @@ export const generateEpisode = schemaTask({
     // 3. Schémas générés (fidélité + mise en page) et voix-off en parallèle (indépendants).
     await db.update(episodes).set({ status: "tts", title: script.data.title.slice(0, 160) }).where(eq(episodes.id, episode.id));
     const [generated, tts] = await Promise.all([
-      prepareGeneratedDiagrams(script.data, { sourceText, summary: concept.summary }, {
-        ...ctx,
-        metadata: { conceptId },
-      }),
+      abortIfPermanent(() =>
+        prepareGeneratedDiagrams(script.data, { sourceText, summary: concept.summary }, {
+          ...ctx,
+          metadata: { conceptId },
+        }),
+      ),
       abortIfPermanent(() => synthesizeWithFallback({ annotatedText: fullScript }, { task: "episode.tts", ...ctx })),
     ]);
     if (generated.metrics.rejected) logger.warn("Schémas générés refusés (repli kinetic_text)", { generated: generated.metrics });

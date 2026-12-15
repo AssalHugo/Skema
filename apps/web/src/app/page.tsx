@@ -36,7 +36,7 @@ async function UserStatus() {
     getMonthlyBudgetStatus().catch(() => null),
     getTtsMonthlyUsage().catch(() => []),
   ]);
-  const ttsWarning = ttsQuotas.find((q) => q.warning);
+  const ttsWarnings = ttsQuotas.filter((q) => q.warning);
   return (
     <div className="flex flex-col gap-3">
       <p>
@@ -46,12 +46,12 @@ async function UserStatus() {
         <p className={`text-xs ${budget.exceeded ? "text-red-400" : "text-muted"}`}>
           Budget du mois : {budget.spentEur.toFixed(2)} € / {budget.limitEur.toFixed(2)} €
           {budget.exceeded && " (plafond atteint — génération suspendue)"}
-          {ttsWarning && (
-            <span className="text-amber-400">
+          {ttsWarnings.map((w) => (
+            <span key={w.family} className="text-amber-400">
               {" "}
-              · TTS {ttsWarning.family} à {Math.round(ttsWarning.ratio * 100)} % du palier gratuit
+              · TTS {w.family} à {Math.round(w.ratio * 100)} % du palier gratuit
             </span>
-          )}
+          ))}
         </p>
       )}
       <Link href="/feed" className="rounded-lg bg-accent px-4 py-3 text-center font-semibold text-black">

@@ -266,7 +266,7 @@ export async function generateStructuredBatch<S extends z.ZodType>(
   const thinkingLevel = opts.thinkingLevel ?? DEFAULT_THINKING[tier];
   const jsonSchema = z.toJSONSchema(zodSchema, { target: "draft-2020-12" });
   const ai = getGemini(opts.apiVersion);
-  const pollMs = opts.pollIntervalMs ?? 15_000;
+  const pollMs = opts.pollIntervalMs ?? 30_000;
   const deadline = Date.now() + (opts.timeoutMs ?? 20 * 60_000);
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
 
