@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { getMonthlyBudgetStatus, getTtsMonthlyUsage } from "@/lib/ai/budget";
 import { getSession } from "@/lib/auth";
 import { listCourses } from "@/lib/courses";
 import { SignOutButton } from "./sign-out-button";
@@ -30,12 +31,29 @@ async function UserStatus() {
       </Link>
     );
   }
-  const courses = await listCourses(session.user.id);
+  const [courses, budget, ttsQuotas] = await Promise.all([
+    listCourses(session.user.id),
+    getMonthlyBudgetStatus().catch(() => null),
+    getTtsMonthlyUsage().catch(() => []),
+  ]);
+  const ttsWarnings = ttsQuotas.filter((q) => q.warning);
   return (
     <div className="flex flex-col gap-3">
       <p>
         Connecté en tant que <strong>{session.user.email}</strong>
       </p>
+      {budget && (
+        <p className={`text-xs ${budget.exceeded ? "text-red-400" : "text-muted"}`}>
+          Budget du mois : {budget.spentEur.toFixed(2)} € / {budget.limitEur.toFixed(2)} €
+          {budget.exceeded && " (plafond atteint — génération suspendue)"}
+          {ttsWarnings.map((w) => (
+            <span key={w.family} className="text-amber-400">
+              {" "}
+              · TTS {w.family} à {Math.round(w.ratio * 100)} % du palier gratuit
+            </span>
+          ))}
+        </p>
+      )}
       <Link href="/feed" className="rounded-lg bg-accent px-4 py-3 text-center font-semibold text-black">
         ▶ Réviser mes capsules
       </Link>

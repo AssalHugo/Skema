@@ -14,6 +14,7 @@
 import { idempotencyKeys, logger, schedules, schemaTask } from "@trigger.dev/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { assertWithinBudget } from "@/lib/ai/budget";
 import { getDb, schema } from "@/lib/db";
 import { youtubeEnv } from "@/lib/env";
 import { shuffleQuiz } from "@/lib/episodes/storyboard";
@@ -28,7 +29,7 @@ import {
 } from "@/lib/youtube/curator";
 import { checkSegment, dailyRefreshKey, MIN_RELEVANCE, rankCandidates, STRONG_MATCH } from "@/lib/youtube/parse";
 import { analyzeVideoSegment, conceptSearchTerms, pickCandidates, type ConceptForCuration } from "@/lib/youtube/segment";
-import { errorMessage } from "./errors";
+import { abortIfPermanent, errorMessage } from "./errors";
 
 const { episodes, concepts, chapters, courses } = schema;
 
@@ -115,6 +116,7 @@ export const curateYoutube = schemaTask({
       if (force) await releaseYoutubeEpisode(conceptId, previousStatus, "Moteur YouTube désactivé (YOUTUBE_API_KEY absente)");
       return { conceptId, skipped: true as const, reason: "no-api-key" };
     }
+    await abortIfPermanent(() => assertWithinBudget());
     const env = youtubeEnv();
     const db = getDb();
     const [row] = await db

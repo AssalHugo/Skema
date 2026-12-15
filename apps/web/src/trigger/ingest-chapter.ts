@@ -7,15 +7,21 @@
  *   3. découpage du chapitre en 8 à 20 concepts (modèle QUALITY) ;
  *   4. fan-out des moteurs 2 et 1 pour les concepts de ce chapitre uniquement.
  */
-import { AbortTaskRunError, logger, schemaTask, type TaskOutput } from "@trigger.dev/sdk";
+import { AbortTaskRunError, logger, schemaTask, wait, type TaskOutput } from "@trigger.dev/sdk";
 import { and, asc, between, eq, isNotNull, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { assertWithinBudget } from "@/lib/ai/budget";
 import { deleteGeminiFile, uploadGeminiFile, type GeminiFileRef } from "@/lib/ai/gemini";
 import { getDb, schema, type Database } from "@/lib/db";
 import type { ChapterBatch } from "@/lib/db/schema";
 import { ingestEnv } from "@/lib/env";
 import { extractConcepts } from "@/lib/ingest/concepts";
-import { detectFiguresGemini, detectFiguresMistral, type DetectionResult } from "@/lib/ingest/figures";
+import {
+  detectFiguresGemini,
+  detectFiguresGeminiBatch,
+  detectFiguresMistral,
+  type DetectionResult,
+} from "@/lib/ingest/figures";
 import { courseKeys } from "@/lib/ingest/keys";
 import {
   deleteObjects,
@@ -42,6 +48,66 @@ const GeminiFile = z.object({ name: z.string(), uri: z.string(), mimeType: z.str
 // Sous-tâche : un lot de pages
 // ---------------------------------------------------------------------------
 
+async function cropAndSaveBatchFigures(
+  db: Database,
+  p: { courseId: string; chapterId: string; pageStart: number; pageEnd: number; sourceUrl: string; batchLabel: string },
+  detection: DetectionResult,
+) {
+  let figures = detection.figures;
+  if (figures.length > 300) {
+    logger.warn("Trop de schémas détectés sur un lot, tronqués à 300", { batchLabel: p.batchLabel, count: figures.length });
+    figures = figures.slice(0, 300);
+  }
+  const crop: CropResult = figures.length
+    ? await abortIfPermanent(() => cropBboxes(p.sourceUrl, figures))
+    : emptyCrop();
+
+  // Relance idempotente : on remplace les schémas déjà extraits de ce lot.
+  await deleteDiagrams(
+    db,
+    and(eq(courseDiagrams.chapterId, p.chapterId), between(courseDiagrams.pageNumber, p.pageStart, p.pageEnd)),
+  );
+
+  const rows: (typeof courseDiagrams.$inferInsert)[] = [];
+  const cutTextIds: string[] = [];
+  for (const c of crop.crops) {
+    const fig = figures[c.index];
+    const id = crypto.randomUUID();
+    const key = courseKeys.diagram(p.courseId, id);
+    await uploadBufferToR2({ key, body: Buffer.from(c.webp_base64, "base64"), contentType: "image/webp" });
+    const [ymin, xmin, ymax, xmax] = fig.box2d;
+    rows.push({
+      id,
+      courseId: p.courseId,
+      chapterId: p.chapterId,
+      pageNumber: p.pageStart + c.page - 1,
+      r2ImageKey: key,
+      width: c.width,
+      height: c.height,
+      caption: fig.caption || null,
+      aiDescription: fig.description || fig.caption || "Schéma du cours",
+      bboxJson: { ymin, xmin, ymax, xmax },
+    });
+    if (c.cut_text.length) cutTextIds.push(id);
+  }
+  if (rows.length) await db.insert(courseDiagrams).values(rows);
+  if (crop.invalid.length) logger.warn("Boîtes invalides ignorées", { batchLabel: p.batchLabel, invalid: crop.invalid });
+
+  return {
+    pageStart: p.pageStart,
+    pageEnd: p.pageEnd,
+    provider: detection.provider,
+    model: detection.model,
+    costUsd: detection.costUsd,
+    figures: crop.metrics.figures,
+    cropped: crop.metrics.cropped,
+    invalid: crop.invalid.length,
+    cutText: cutTextIds.length,
+    cutTextDiagramIds: cutTextIds,
+    avgKb: crop.metrics.avg_kb,
+  };
+}
+
 export const extractBatchFigures = schemaTask({
   id: "extract-batch-figures",
   schema: z.object({
@@ -57,6 +123,7 @@ export const extractBatchFigures = schemaTask({
   queue: { name: "gemini-vision", concurrencyLimit: VISION_CONCURRENCY },
   maxDuration: 600,
   run: async (p) => {
+    await abortIfPermanent(() => assertWithinBudget());
     const db = getDb();
     const batchLabel = `p${p.pageStart}-${p.pageEnd}`;
     const ctx = { courseId: p.courseId, chapterId: p.chapterId, discipline: p.discipline, batchLabel };
@@ -69,62 +136,14 @@ export const extractBatchFigures = schemaTask({
       detection = await detectFiguresMistral(sourceUrl, apiKey, ctx);
     } else {
       if (!p.geminiFile) throw new AbortTaskRunError("Fichier Gemini manquant pour le lot");
-      detection = await detectFiguresGemini(p.geminiFile, ctx);
+      detection = await abortIfPermanent(() => detectFiguresGemini(p.geminiFile!, ctx));
     }
 
-    let figures = detection.figures;
-    if (figures.length > 300) {
-      logger.warn("Trop de schémas détectés sur un lot, tronqués à 300", { batchLabel, count: figures.length });
-      figures = figures.slice(0, 300);
-    }
-    const crop: CropResult = figures.length
-      ? await abortIfPermanent(() => cropBboxes(sourceUrl, figures))
-      : emptyCrop();
-
-    // Relance idempotente : on remplace les schémas déjà extraits de ce lot.
-    await deleteDiagrams(
+    return cropAndSaveBatchFigures(
       db,
-      and(eq(courseDiagrams.chapterId, p.chapterId), between(courseDiagrams.pageNumber, p.pageStart, p.pageEnd)),
+      { courseId: p.courseId, chapterId: p.chapterId, pageStart: p.pageStart, pageEnd: p.pageEnd, sourceUrl, batchLabel },
+      detection,
     );
-
-    const rows: (typeof courseDiagrams.$inferInsert)[] = [];
-    const cutTextIds: string[] = [];
-    for (const c of crop.crops) {
-      const fig = figures[c.index];
-      const id = crypto.randomUUID();
-      const key = courseKeys.diagram(p.courseId, id);
-      await uploadBufferToR2({ key, body: Buffer.from(c.webp_base64, "base64"), contentType: "image/webp" });
-      const [ymin, xmin, ymax, xmax] = fig.box2d;
-      rows.push({
-        id,
-        courseId: p.courseId,
-        chapterId: p.chapterId,
-        pageNumber: p.pageStart + c.page - 1,
-        r2ImageKey: key,
-        width: c.width,
-        height: c.height,
-        caption: fig.caption || null,
-        aiDescription: fig.description || fig.caption || "Schéma du cours",
-        bboxJson: { ymin, xmin, ymax, xmax },
-      });
-      if (c.cut_text.length) cutTextIds.push(id);
-    }
-    if (rows.length) await db.insert(courseDiagrams).values(rows);
-    if (crop.invalid.length) logger.warn("Boîtes invalides ignorées", { batchLabel, invalid: crop.invalid });
-
-    return {
-      pageStart: p.pageStart,
-      pageEnd: p.pageEnd,
-      provider: detection.provider,
-      model: detection.model,
-      costUsd: detection.costUsd,
-      figures: crop.metrics.figures,
-      cropped: crop.metrics.cropped,
-      invalid: crop.invalid.length,
-      cutText: cutTextIds.length,
-      cutTextDiagramIds: cutTextIds,
-      avgKb: crop.metrics.avg_kb,
-    };
   },
 });
 
@@ -162,14 +181,19 @@ export const S2_THRESHOLDS = { cutTextRatioMax: 0.1, invalidBoxRatioMax: 0.05 };
 
 export const ingestChapter = schemaTask({
   id: "ingest-chapter",
-  schema: z.object({ chapterId: z.uuid() }),
+  schema: z.object({
+    chapterId: z.uuid(),
+    /** Mode Gemini Batch (−50 %) pour les ingestions non urgentes. */
+    batch: z.boolean().optional(),
+  }),
   queue: { name: "ingest-chapter", concurrencyLimit: 2 },
   // Lots PDF (≤ 40 Mo chacun) chargés en mémoire pour la Files API Gemini.
   machine: "small-2x",
   maxDuration: 900,
   // Un nouvel essai refait tout le chapitre (Gemini compris) : on se limite à un.
   retry: { maxAttempts: 2 },
-  run: async ({ chapterId }) => {
+  run: async ({ chapterId, batch }) => {
+    await abortIfPermanent(() => assertWithinBudget());
     const db = getDb();
     const [row] = await db
       .select({ chapter: chapters, course: courses })
@@ -181,7 +205,9 @@ export const ingestChapter = schemaTask({
     if (course.status !== "ready") throw new AbortTaskRunError(`Cours non ingéré (${course.status})`);
     if (!chapter.batches.length) throw new AbortTaskRunError("Chapitre sans lot de pages");
 
-    const extractor = ingestEnv().PDF_EXTRACTOR;
+    const env = ingestEnv();
+    const extractor = env.PDF_EXTRACTOR;
+    const useBatch = (batch ?? env.GEMINI_BATCH_MODE === "ingest") && extractor === "gemini";
     const discipline = course.discipline ?? "biologie";
     const pdfKey = course.pdfR2Key ?? course.sourceR2Key;
     await db.update(chapters).set({ status: "processing", error: null }).where(eq(chapters.id, chapterId));
@@ -234,26 +260,54 @@ export const ingestChapter = schemaTask({
         );
       }
 
-      // 3. Schémas, un lot par sous-tâche (en parallèle, file gemini-vision).
-      const results = await extractBatchFigures.batchTriggerAndWait(
-        batches.map((b, i) => ({
-          payload: {
-            courseId: course.id,
-            chapterId,
-            discipline,
-            pageStart: b.pageStart,
-            pageEnd: b.pageEnd,
-            r2Key: b.r2Key,
-            geminiFile: files[i],
-            extractor,
-          },
-        })),
-      );
-      const failed = results.runs.filter((r) => !r.ok);
-      if (failed.length) {
-        throw new Error(`${failed.length}/${batches.length} lot(s) en échec lors de l'extraction des schémas`);
+      // 3. Schémas : Gemini Batch (−50 %) ou temps réel par sous-tâche.
+      let outputs: BatchOutput[];
+      if (useBatch) {
+        logger.info("Extraction des schémas via Gemini Batch (−50 %)", { batches: batches.length });
+        const detections = await abortIfPermanent(() =>
+          detectFiguresGeminiBatch(
+            batches.map((b, i) => ({ file: files[i], batchLabel: `p${b.pageStart}-${b.pageEnd}` })),
+            { courseId: course.id, chapterId, discipline },
+            (ms) => wait.for({ seconds: Math.max(1, Math.round(ms / 1000)) }).then(() => undefined),
+          ),
+        );
+        outputs = await Promise.all(
+          batches.map(async (b, i) =>
+            cropAndSaveBatchFigures(
+              db,
+              {
+                courseId: course.id,
+                chapterId,
+                pageStart: b.pageStart,
+                pageEnd: b.pageEnd,
+                sourceUrl: await getPresignedDownloadUrl(b.r2Key),
+                batchLabel: `p${b.pageStart}-${b.pageEnd}`,
+              },
+              detections[i],
+            ),
+          ),
+        );
+      } else {
+        const results = await extractBatchFigures.batchTriggerAndWait(
+          batches.map((b, i) => ({
+            payload: {
+              courseId: course.id,
+              chapterId,
+              discipline,
+              pageStart: b.pageStart,
+              pageEnd: b.pageEnd,
+              r2Key: b.r2Key,
+              geminiFile: files[i],
+              extractor,
+            },
+          })),
+        );
+        const failed = results.runs.filter((r) => !r.ok);
+        if (failed.length) {
+          throw new Error(`${failed.length}/${batches.length} lot(s) en échec lors de l'extraction des schémas`);
+        }
+        outputs = results.runs.flatMap((r) => (r.ok ? [r.output] : []));
       }
-      const outputs = results.runs.flatMap((r) => (r.ok ? [r.output] : []));
       const metrics = aggregateMetrics(outputs);
       if (!metrics.verdict.ok) logger.warn("Seuils S.2 dépassés sur ce chapitre", metrics);
 
@@ -268,16 +322,18 @@ export const ingestChapter = schemaTask({
         .from(courseDiagrams)
         .where(eq(courseDiagrams.chapterId, chapterId))
         .orderBy(asc(courseDiagrams.pageNumber));
-      const extracted = await extractConcepts({
-        courseId: course.id,
-        chapterId,
-        chapterTitle: chapter.title,
-        pageStart: chapter.pageStart,
-        pageEnd: chapter.pageEnd,
-        discipline,
-        files: batches.map((b, i) => ({ file: files[i], pageStart: b.pageStart, pageEnd: b.pageEnd })),
-        diagrams,
-      });
+      const extracted = await abortIfPermanent(() =>
+        extractConcepts({
+          courseId: course.id,
+          chapterId,
+          chapterTitle: chapter.title,
+          pageStart: chapter.pageStart,
+          pageEnd: chapter.pageEnd,
+          discipline,
+          files: batches.map((b, i) => ({ file: files[i], pageStart: b.pageStart, pageEnd: b.pageEnd })),
+          diagrams,
+        }),
+      );
       if (!extracted.concepts.length) throw new Error("Aucun concept extrait de ce chapitre");
       const inserted = await db
         .insert(concepts)

@@ -2,6 +2,7 @@ import { tasks } from "@trigger.dev/sdk";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { HttpError, withUser } from "@/lib/api/http";
+import { getMonthlyBudgetStatus } from "@/lib/ai/budget";
 import { getDb, schema } from "@/lib/db";
 import type { ingestChapter } from "@/trigger/ingest-chapter";
 
@@ -9,13 +10,24 @@ const { chapters, courses } = schema;
 
 /**
  * Lance, à la demande, la génération d'un chapitre (`ingest-chapter` :
- * schémas, concepts, puis moteurs 2 et 1). `?force=1` régénère un chapitre prêt.
+ * schémas, concepts, puis moteurs 2 et 1). `?force=1` régénère un chapitre prêt,
+ * `?batch=1` force le mode Gemini Batch (−50 %, plus lent).
  */
 export async function POST(request: Request, ctx: RouteContext<"/api/chapters/[id]/generate">) {
   return withUser(async (user) => {
     const { id } = await ctx.params;
     if (!z.uuid().safeParse(id).success) throw new HttpError(404, "Chapitre introuvable");
-    const force = new URL(request.url).searchParams.get("force") === "1";
+    const params = new URL(request.url).searchParams;
+    const force = params.get("force") === "1";
+    const batch = params.get("batch") === "1" ? true : undefined;
+
+    const budget = await getMonthlyBudgetStatus();
+    if (budget.exceeded) {
+      throw new HttpError(
+        402,
+        `Budget mensuel dépassé (${budget.spentEur.toFixed(2)} € / ${budget.limitEur.toFixed(2)} €)`,
+      );
+    }
 
     const db = getDb();
     const [row] = await db
@@ -43,7 +55,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/chapters/[i
     try {
       const handle = await tasks.trigger<typeof ingestChapter>(
         "ingest-chapter",
-        { chapterId: id },
+        { chapterId: id, ...(batch !== undefined ? { batch } : {}) },
         { tags: [`chapter:${id}`, `user:${user.id}`] },
       );
       return Response.json({ chapterId: id, status: "processing", runId: handle.id }, { status: 202 });

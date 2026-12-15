@@ -10,7 +10,7 @@
  */
 import "server-only";
 import { z } from "zod";
-import { filePart, generateStructured, type GeminiFileRef } from "@/lib/ai/gemini";
+import { filePart, generateStructured, generateStructuredBatch, type GeminiFileRef } from "@/lib/ai/gemini";
 import { getDb, schema } from "@/lib/db";
 
 export interface DetectedFigure {
@@ -64,6 +64,15 @@ box_2d = [ymin, xmin, ymax, xmax] sur 0..1000. « page » est le numéro de page
 (1 = première page du fichier).`;
 }
 
+function mapGeminiFigures(data: z.infer<typeof GeminiFigures>): DetectedFigure[] {
+  return data.figures.map((f) => ({
+    page: f.page,
+    box2d: f.box_2d.map((v) => Math.round(v)),
+    caption: f.caption.trim(),
+    description: f.description.trim(),
+  }));
+}
+
 export async function detectFiguresGemini(file: GeminiFileRef, ctx: DetectionContext): Promise<DetectionResult> {
   const res = await generateStructured(GeminiFigures, {
     task: "ingest.figures",
@@ -75,16 +84,41 @@ export async function detectFiguresGemini(file: GeminiFileRef, ctx: DetectionCon
     metadata: { batch: ctx.batchLabel },
   });
   return {
-    figures: res.data.figures.map((f) => ({
-      page: f.page,
-      box2d: f.box_2d.map((v) => Math.round(v)),
-      caption: f.caption.trim(),
-      description: f.description.trim(),
-    })),
+    figures: mapGeminiFigures(res.data),
     provider: "gemini",
     model: res.model,
     costUsd: res.costUsd,
   };
+}
+
+/** Détection groupée via Gemini Batch (−50 %) pour les ingestions non urgentes. */
+export async function detectFiguresGeminiBatch(
+  batches: { file: GeminiFileRef; batchLabel: string }[],
+  ctx: Omit<DetectionContext, "batchLabel">,
+  sleep?: (ms: number) => Promise<void>,
+): Promise<DetectionResult[]> {
+  const prompt = figuresPrompt(ctx.discipline);
+  const res = await generateStructuredBatch(
+    GeminiFigures,
+    batches.map((b) => ({
+      contents: [filePart(b.file), prompt],
+      metadata: { batch: b.batchLabel },
+    })),
+    {
+      task: "ingest.figures",
+      tier: "quality",
+      displayName: `skema-figures-${ctx.chapterId}`,
+      courseId: ctx.courseId,
+      chapterId: ctx.chapterId,
+      sleep,
+    },
+  );
+  return res.items.map((item) => ({
+    figures: mapGeminiFigures(item.data),
+    provider: "gemini" as const,
+    model: res.model,
+    costUsd: item.costUsd,
+  }));
 }
 
 // ---------------------------------------------------------------------------

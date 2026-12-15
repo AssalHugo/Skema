@@ -10,6 +10,7 @@ import "server-only";
 import {
   FileState,
   GoogleGenAI,
+  JobState,
   ThinkingLevel,
   createPartFromUri,
   type ContentListUnion,
@@ -19,15 +20,19 @@ import {
 import { z } from "zod";
 import { getDb, schema } from "@/lib/db";
 import { geminiEnv } from "@/lib/env";
-import { geminiCostUsd, geminiPrice, type TokenCounts } from "./pricing";
+import { assertWithinBudget } from "./budget";
+import { geminiCostUsd, geminiPrice, PROMO_END_3_8_FLASH, type TokenCounts } from "./pricing";
 
 export { ThinkingLevel };
 
 /** Rôle du modèle ; l'identifiant réel vient des variables d'environnement. */
 export type ModelTier = "quality" | "bulk" | "lite";
 
-export function resolveModel(tier: ModelTier): string {
+export function resolveModel(tier: ModelTier, at: Date = new Date()): string {
   const env = geminiEnv();
+  if (tier === "bulk" && env.GEMINI_MODEL_BULK === "gemini-3.8-flash" && at.getTime() >= PROMO_END_3_8_FLASH) {
+    return env.GEMINI_MODEL_QUALITY;
+  }
   return {
     quality: env.GEMINI_MODEL_QUALITY,
     bulk: env.GEMINI_MODEL_BULK,
@@ -73,6 +78,7 @@ export interface UsageContext {
   courseId?: string;
   chapterId?: string;
   episodeId?: string;
+  batch?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -83,7 +89,7 @@ export async function logGeminiUsage(
   ctx: UsageContext,
 ): Promise<{ costUsd: number; tokens: TokenCounts }> {
   const tokens = tokenCounts(usage);
-  const costUsd = geminiCostUsd(model, tokens);
+  const costUsd = geminiCostUsd(model, tokens, undefined, { batch: ctx.batch });
   if (!geminiPrice(model)) {
     console.warn(`[ai_usage] tarif inconnu pour ${model} : coût compté à 0`);
   }
@@ -97,7 +103,7 @@ export async function logGeminiUsage(
       courseId: ctx.courseId,
       chapterId: ctx.chapterId,
       episodeId: ctx.episodeId,
-      metadata: { ...ctx.metadata, totalTokenCount: usage?.totalTokenCount },
+      metadata: { ...ctx.metadata, batch: ctx.batch ?? false, totalTokenCount: usage?.totalTokenCount },
     });
   } catch (err) {
     console.error("[ai_usage] échec de journalisation", err);
@@ -145,6 +151,7 @@ export async function generateStructured<S extends z.ZodType>(
   zodSchema: S,
   opts: GenerateStructuredOptions,
 ): Promise<StructuredResult<z.infer<S>>> {
+  await assertWithinBudget();
   const tier = opts.tier ?? "quality";
   const model = opts.model ?? resolveModel(tier);
   const thinkingLevel = opts.thinkingLevel ?? DEFAULT_THINKING[tier];
@@ -202,6 +209,134 @@ export async function generateStructured<S extends z.ZodType>(
     lastRaw,
     lastError,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Gemini Batch (−50 % sur les ingestions non urgentes)
+// ---------------------------------------------------------------------------
+
+export interface BatchStructuredItem {
+  contents: ContentListUnion;
+  metadata?: Record<string, unknown>;
+}
+
+export interface GenerateStructuredBatchOptions extends UsageContext {
+  displayName: string;
+  tier?: ModelTier;
+  model?: string;
+  systemInstruction?: string;
+  thinkingLevel?: ThinkingLevel;
+  temperature?: number;
+  apiVersion?: "v1" | "v1beta";
+  pollIntervalMs?: number;
+  timeoutMs?: number;
+  /** Permet d'utiliser `wait.for` dans Trigger.dev au lieu d'un `setTimeout`. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface BatchStructuredResult<T> {
+  model: string;
+  jobName: string;
+  totalCostUsd: number;
+  items: { data: T; costUsd: number; tokens: TokenCounts }[];
+}
+
+const TERMINAL_BATCH_STATES = new Set<JobState>([
+  JobState.JOB_STATE_SUCCEEDED,
+  JobState.JOB_STATE_FAILED,
+  JobState.JOB_STATE_CANCELLED,
+  JobState.JOB_STATE_EXPIRED,
+]);
+
+/**
+ * Exécute un lot de requêtes structurées via l'API Gemini Batch (−50 %).
+ * Utilisé pour les ingestions non urgentes (`GEMINI_BATCH_MODE=ingest` ou `?batch=1`).
+ */
+export async function generateStructuredBatch<S extends z.ZodType>(
+  zodSchema: S,
+  items: BatchStructuredItem[],
+  opts: GenerateStructuredBatchOptions,
+): Promise<BatchStructuredResult<z.infer<S>>> {
+  await assertWithinBudget();
+  if (!items.length) {
+    return { model: opts.model ?? resolveModel(opts.tier ?? "quality"), jobName: "", totalCostUsd: 0, items: [] };
+  }
+  const tier = opts.tier ?? "quality";
+  const model = opts.model ?? resolveModel(tier);
+  const thinkingLevel = opts.thinkingLevel ?? DEFAULT_THINKING[tier];
+  const jsonSchema = z.toJSONSchema(zodSchema, { target: "draft-2020-12" });
+  const ai = getGemini(opts.apiVersion);
+  const pollMs = opts.pollIntervalMs ?? 30_000;
+  const deadline = Date.now() + (opts.timeoutMs ?? 20 * 60_000);
+  const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+
+  let job = await ai.batches.create({
+    model,
+    src: items.map((item, idx) => ({
+      contents: item.contents,
+      metadata: { index: String(idx) },
+      config: {
+        systemInstruction: opts.systemInstruction,
+        temperature: opts.temperature,
+        responseMimeType: "application/json",
+        responseJsonSchema: jsonSchema,
+        thinkingConfig: { thinkingLevel },
+      },
+    })),
+    config: { displayName: opts.displayName },
+  });
+
+  if (!job.name) throw new Error("Gemini Batch n'a pas renvoyé de nom de tâche");
+  const jobName = job.name;
+  while (!job.state || !TERMINAL_BATCH_STATES.has(job.state)) {
+    if (Date.now() >= deadline) {
+      await ai.batches.cancel({ name: jobName }).catch(() => {});
+      throw new Error(`Délai dépassé pour le lot Gemini Batch ${jobName}`);
+    }
+    await sleep(pollMs);
+    job = await ai.batches.get({ name: jobName });
+  }
+
+  if (job.state !== JobState.JOB_STATE_SUCCEEDED) {
+    throw new Error(`Lot Gemini Batch ${jobName} en échec (${job.state}) : ${job.error?.message ?? "erreur inconnue"}`);
+  }
+
+  const responses = job.dest?.inlinedResponses ?? [];
+  if (responses.length !== items.length) {
+    throw new Error(`Lot Gemini Batch ${jobName} incomplet (${responses.length}/${items.length} réponses)`);
+  }
+
+  let totalCostUsd = 0;
+  const results: { data: z.infer<S>; costUsd: number; tokens: TokenCounts }[] = [];
+  for (let i = 0; i < responses.length; i++) {
+    const entry = responses[i];
+    if (entry.error) {
+      throw new Error(`Requête #${i} du lot ${jobName} en échec : ${entry.error.message ?? entry.error.code}`);
+    }
+    const resp = entry.response;
+    const { costUsd, tokens } = await logGeminiUsage(model, resp?.usageMetadata, {
+      task: opts.task,
+      courseId: opts.courseId,
+      chapterId: opts.chapterId,
+      episodeId: opts.episodeId,
+      batch: true,
+      metadata: { ...opts.metadata, ...items[i].metadata, batchJob: jobName, index: i, thinkingLevel },
+    });
+    totalCostUsd += costUsd;
+    const raw = resp?.text;
+    try {
+      const data = zodSchema.parse(JSON.parse(raw ?? ""));
+      results.push({ data, costUsd, tokens });
+    } catch (err) {
+      throw new StructuredOutputError(
+        `Sortie Gemini Batch #${i} non conforme au schéma (${opts.task}, ${model})`,
+        raw,
+        err,
+      );
+    }
+  }
+
+  return { model, jobName, totalCostUsd, items: results };
 }
 
 // ---------------------------------------------------------------------------

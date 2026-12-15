@@ -7,7 +7,9 @@ interface Price {
   output: number;
 }
 
-const PROMO_END_3_8_FLASH = Date.UTC(2027, 0, 1);
+export const PROMO_END_3_8_FLASH = Date.UTC(2027, 0, 1);
+/** Tarif Gemini Batch (−50 % sur le tarif standard). */
+export const GEMINI_BATCH_DISCOUNT = 0.5;
 
 export function geminiPrice(model: string, at: Date = new Date()): Price | undefined {
   switch (model) {
@@ -34,8 +36,14 @@ export interface TokenCounts {
   toolUsePromptTokens: number;
 }
 
-export function geminiCostUsd(model: string, t: TokenCounts, at?: Date): number {
+export function geminiCostUsd(
+  model: string,
+  t: TokenCounts,
+  at?: Date,
+  opts?: { batch?: boolean },
+): number {
   const p = geminiPrice(model, at);
   if (!p) return 0;
-  return (t.inputTokens / 1e6) * p.input + (t.outputTokens / 1e6) * p.output;
+  const base = (t.inputTokens / 1e6) * p.input + (t.outputTokens / 1e6) * p.output;
+  return opts?.batch ? base * GEMINI_BATCH_DISCOUNT : base;
 }

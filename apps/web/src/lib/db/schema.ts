@@ -337,6 +337,9 @@ export const userProgress = pgTable(
     watchedPct: real("watched_pct").default(0),
     quizCorrect: boolean("quiz_correct"),
     liked: boolean("liked").default(false),
+    reviewCount: integer("review_count").notNull().default(0),
+    intervalDays: real("interval_days").notNull().default(0),
+    easeFactor: real("ease_factor").notNull().default(2.5),
     nextReviewAt: timestamp("next_review_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
