@@ -61,7 +61,47 @@ Repère chaque schéma, figure, graphique, illustration scientifique ou tableau 
 schémas sont faits de formes vectorielles et de zones de texte superposées : la boîte doit englober
 TOUT le schéma, y compris flèches, annotations et légendes autour. Coordonnées
 box_2d = [ymin, xmin, ymax, xmax] sur 0..1000. « page » est le numéro de page dans CE fichier
-(1 = première page du fichier).`;
+(1 = première page du fichier).
+Réponds uniquement en JSON selon le format :
+{"figures": [{"page": 1, "box_2d": [0, 0, 1000, 1000], "caption": "", "description": "..."}]}.`;
+}
+
+const LooseFigureItem = z.object({
+  page: z.number().int(),
+  box_2d: z.array(z.number()).length(4),
+  caption: z.string().optional(),
+  description: z.string().optional(),
+  label: z.string().optional(),
+});
+
+const LooseFiguresPayload = z.union([
+  z.array(LooseFigureItem),
+  z.object({ figures: z.array(LooseFigureItem) }),
+]);
+
+/**
+ * Normalise une sortie Gemini Batch qui aurait ignoré `responseJsonSchema`
+ * (ex. tableau nu `[{ page, box_2d, label }]` au lieu de `{ figures: [...] }`).
+ */
+export function parseGeminiFiguresFallback(raw: string | undefined): z.infer<typeof GeminiFigures> | null {
+  if (!raw) return null;
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const res = LooseFiguresPayload.safeParse(parsedJson);
+  if (!res.success) return null;
+  const list = Array.isArray(res.data) ? res.data : res.data.figures;
+  return {
+    figures: list.map((f) => ({
+      page: f.page,
+      box_2d: f.box_2d,
+      caption: (f.caption ?? "").trim(),
+      description: (f.description ?? f.label ?? "").trim(),
+    })),
+  };
 }
 
 function mapGeminiFigures(data: z.infer<typeof GeminiFigures>): DetectedFigure[] {
@@ -111,6 +151,7 @@ export async function detectFiguresGeminiBatch(
       courseId: ctx.courseId,
       chapterId: ctx.chapterId,
       sleep,
+      parseFallback: parseGeminiFiguresFallback,
     },
   );
   return res.items.map((item) => ({

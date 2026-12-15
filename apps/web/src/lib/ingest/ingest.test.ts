@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { aggregateMetrics } from "@/trigger/ingest-chapter";
 import { conceptsPrompt, targetConceptCount } from "./concepts";
+import { figuresPrompt, parseGeminiFiguresFallback } from "./figures";
 import { courseKeys, slideExtension } from "./keys";
 import { titleFromFilename, uploadExtension } from "./uploads";
 
@@ -88,5 +89,40 @@ describe("aggregateMetrics", () => {
     const m = aggregateMetrics([batch(0, 0, 0, 0, 0)]);
     assert.equal(m.cutTextRatio, 0);
     assert.equal(m.verdict.ok, true);
+  });
+});
+
+describe("figures", () => {
+  it("précise le format JSON attendu dans le prompt", () => {
+    const p = figuresPrompt("physique");
+    assert.match(p, /"figures"/);
+    assert.match(p, /"box_2d"/);
+  });
+
+  it("normalise un tableau nu [{ page, box_2d, label }] renvoyé par Gemini Batch", () => {
+    const raw = JSON.stringify([
+      {
+        page: 3,
+        box_2d: [204, 865, 557, 991],
+        label: "Graphique N en fonction de Z : vallée de stabilité",
+      },
+    ]);
+    const parsed = parseGeminiFiguresFallback(raw);
+    assert.deepEqual(parsed, {
+      figures: [
+        {
+          page: 3,
+          box_2d: [204, 865, 557, 991],
+          caption: "",
+          description: "Graphique N en fonction de Z : vallée de stabilité",
+        },
+      ],
+    });
+  });
+
+  it("rejette une sortie JSON invalide ou sans coordonnées valides", () => {
+    assert.equal(parseGeminiFiguresFallback(undefined), null);
+    assert.equal(parseGeminiFiguresFallback("pas du json"), null);
+    assert.equal(parseGeminiFiguresFallback(JSON.stringify([{ page: 1, box_2d: [0, 0] }])), null);
   });
 });
