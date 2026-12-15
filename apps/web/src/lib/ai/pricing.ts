@@ -22,6 +22,9 @@ export function geminiPrice(model: string, at: Date = new Date()): Price | undef
         : { input: 1.5, output: 7.5 };
     case "gemini-3.5-flash-lite":
       return { input: 0.3, output: 2.5 };
+    case "gemini-nano-banana-3":
+      // ~1 120 tokens de sortie par image 1K ≈ 0,034 $ / image.
+      return { input: 1.5, output: 30 };
     case "gemini-2.5-flash-image":
       // ~1 290 tokens de sortie par image 1K ≈ 0,039 $ / image.
       return { input: 0.3, output: 30 };

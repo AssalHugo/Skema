@@ -64,6 +64,7 @@ export interface PrepareIllustrationsResult {
     failed: number;
     budgetSkipped: number;
     disabledSkipped: number;
+    capSkipped: number;
   };
 }
 
@@ -95,6 +96,7 @@ export async function prepareSceneIllustrations(
     failed: 0,
     budgetSkipped: 0,
     disabledSkipped: 0,
+    capSkipped: 0,
   };
   let costUsd = 0;
 
@@ -107,60 +109,62 @@ export async function prepareSceneIllustrations(
   }
 
   const capped = targets.slice(0, maxIllustrations);
-  metrics.disabledSkipped = targets.length - capped.length;
+  metrics.capSkipped = targets.length - capped.length;
 
-  for (const { scene, index } of capped) {
-    try {
-      await checkBudget();
-    } catch (err) {
-      if (err instanceof BudgetExceededError) {
-        metrics.budgetSkipped += 1;
-        warn("[illustrations] budget mensuel dépassé, repli kinetic_text", { sceneIndex: index });
-        continue;
-      }
-      throw err;
+  try {
+    await checkBudget();
+  } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      metrics.budgetSkipped = capped.length;
+      warn("[illustrations] budget mensuel dépassé, repli kinetic_text", { count: capped.length });
+      return { illustrations, costUsd, metrics };
     }
-
-    try {
-      const prompt = buildIllustrationPrompt(scene.illustrationPrompt!);
-      const res = await genImage({
-        prompt,
-        task: "episode.illustration",
-        courseId: opts.courseId,
-        chapterId: opts.chapterId,
-        episodeId: opts.episodeId,
-        aspectRatio: "1:1",
-        metadata: { sceneIndex: index },
-      });
-      costUsd += res.costUsd;
-
-      const ext = extensionForMime(res.mimeType);
-      const version = crypto.randomUUID().slice(0, 8);
-      const key = courseKeys.episodeIllustration(opts.courseId, opts.episodeId, index, version, ext);
-      const uploaded = await upload({ key, body: res.buffer, contentType: res.mimeType });
-
-      illustrations.set(index, {
-        id: `illu-s${index + 1}`,
-        url: uploaded.url,
-        width: res.width,
-        height: res.height,
-      });
-      metrics.generated += 1;
-    } catch (err) {
-      if (err instanceof BudgetExceededError) {
-        metrics.budgetSkipped += 1;
-        warn("[illustrations] budget mensuel dépassé pendant la génération, repli kinetic_text", {
-          sceneIndex: index,
-        });
-      } else {
-        metrics.failed += 1;
-        warn("[illustrations] échec génération/upload, repli kinetic_text", {
-          sceneIndex: index,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
+    throw err;
   }
+
+  await Promise.all(
+    capped.map(async ({ scene, index }) => {
+      try {
+        const prompt = buildIllustrationPrompt(scene.illustrationPrompt!);
+        const res = await genImage({
+          prompt,
+          task: "episode.illustration",
+          courseId: opts.courseId,
+          chapterId: opts.chapterId,
+          episodeId: opts.episodeId,
+          aspectRatio: "1:1",
+          metadata: { sceneIndex: index },
+        });
+        costUsd += res.costUsd;
+
+        const ext = extensionForMime(res.mimeType);
+        const version = crypto.randomUUID().slice(0, 8);
+        const key = courseKeys.episodeIllustration(opts.courseId, opts.episodeId, index, version, ext);
+        const uploaded = await upload({ key, body: res.buffer, contentType: res.mimeType });
+
+        illustrations.set(index, {
+          id: `illu-s${index + 1}`,
+          url: uploaded.url,
+          width: res.width,
+          height: res.height,
+        });
+        metrics.generated += 1;
+      } catch (err) {
+        if (err instanceof BudgetExceededError) {
+          metrics.budgetSkipped += 1;
+          warn("[illustrations] budget mensuel dépassé pendant la génération, repli kinetic_text", {
+            sceneIndex: index,
+          });
+        } else {
+          metrics.failed += 1;
+          warn("[illustrations] échec génération/upload, repli kinetic_text", {
+            sceneIndex: index,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }),
+  );
 
   return { illustrations, costUsd, metrics };
 }

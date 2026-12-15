@@ -44,7 +44,7 @@ export const geminiEnv = lazy(
     GEMINI_MODEL_QUALITY: emptyToUndefined(z.string().min(1).default("gemini-4-hydrogen")),
     GEMINI_MODEL_BULK: emptyToUndefined(z.string().min(1).default("gemini-3.8-flash")),
     GEMINI_MODEL_LITE: emptyToUndefined(z.string().min(1).default("gemini-3.5-flash-lite")),
-    GEMINI_MODEL_IMAGE: emptyToUndefined(z.string().min(1).default("gemini-2.5-flash-image")),
+    GEMINI_MODEL_IMAGE: emptyToUndefined(z.string().min(1).default("gemini-nano-banana-3")),
   }),
 );
 

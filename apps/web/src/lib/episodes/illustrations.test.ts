@@ -115,7 +115,8 @@ describe("illustrations IA (Piste 3)", () => {
     assert.equal(calls, 2);
     assert.equal(res.metrics.requested, 3);
     assert.equal(res.metrics.generated, 2);
-    assert.equal(res.metrics.disabledSkipped, 1);
+    assert.equal(res.metrics.capSkipped, 1);
+    assert.equal(res.metrics.disabledSkipped, 0);
     assert.equal(res.metrics.failed, 0);
     assert.equal(res.metrics.budgetSkipped, 0);
     assert.ok(Math.abs(res.costUsd - 0.078) < 1e-6);
