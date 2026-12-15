@@ -533,7 +533,7 @@ describe("vérification de fidélité", () => {
     assert.equal(fidelityVerdict(cycle2, undefined).ok, false);
   });
 
-  it("vérifie aussi le titre, les bilans et les compartiments", () => {
+  it("vérifie les bilans et compartiments sans bloquer sur le titre de synthèse", () => {
     const spec: DiagramSpec = {
       ...cycle2,
       title: "Cycle cellulaire",
@@ -541,7 +541,8 @@ describe("vérification de fidélité", () => {
       compartments: [{ id: "noyau", label: "Noyau" }],
     };
     const prompt = fidelityPrompt([{ page: 1, text: "…" }], null, [{ ref: "G1", spec }]);
-    for (const key of ["title", "summary:0", "summary:1", "compartment:noyau"]) assert.ok(prompt.includes(`élément ${key}`), key);
+    for (const key of ["summary:0", "summary:1", "compartment:noyau"]) assert.ok(prompt.includes(`élément ${key}`), key);
+    assert.ok(!prompt.includes("élément title"), "le titre ne doit pas être vérifié comme assertion");
     assert.ok(prompt.includes("4 n"));
 
     const allNodesAndEdges = {
@@ -552,7 +553,6 @@ describe("vérification de fidélité", () => {
     const ko = fidelityVerdict(spec, {
       ...allNodesAndEdges,
       elements: [
-        { key: "title", attested: true, evidence: null },
         { key: "summary:0", attested: true, evidence: null },
         { key: "summary:1", attested: false, evidence: null },
       ],
@@ -561,9 +561,13 @@ describe("vérification de fidélité", () => {
     assert.deepEqual(ko.unsupportedElements, ["summary:1", "compartment:noyau"]);
     const ok = fidelityVerdict(spec, {
       ...allNodesAndEdges,
-      elements: ["title", "summary:0", "summary:1", "compartment:noyau"].map((key) => ({ key, attested: true, evidence: null })),
+      elements: ["summary:0", "summary:1", "compartment:noyau"].map((key) => ({ key, attested: true, evidence: null })),
     });
     assert.equal(ok.ok, true);
+
+    // Un schéma sans bilans/compartiments mais avec un titre synthétique passe même sans élément "title" dans le rapport.
+    const titleOnlySpec: DiagramSpec = { ...cycle2, title: "Titre synthétique non littéral" };
+    assert.equal(fidelityVerdict(titleOnlySpec, allNodesAndEdges).ok, true);
   });
 });
 

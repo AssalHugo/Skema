@@ -326,6 +326,7 @@ export function LiveCapsulePlayer({
               generatedDiagram={generatedDiagram}
               frame={plan ? cameraFrameAt(scene, plan, timeMs) : undefined}
               instanceId={item.episodeId}
+              hookTitle={showHook ? sb.hookTitle : undefined}
             />
           </motion.div>
         </AnimatePresence>

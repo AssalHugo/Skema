@@ -49,7 +49,7 @@ const Scene = z.object({
   highlightText: z
     .string()
     .nullable()
-    .describe("Mot-clé ou formule affiché en grand (kinetic_text), écriture exacte sans crochets, ou null"),
+    .describe("Mot-clé, valeur ou formule courte (2 à 5 mots, 40 caractères max) affiché en grand (kinetic_text), écriture exacte sans crochets, ou null"),
   comparison: z
     .object({
       leftTitle: z.string(),
@@ -191,7 +191,7 @@ Annotation de prononciation OBLIGATOIRE dans la narration — syntaxe [affiché|
 Visuels de chaque scène :
 - diagram : diagramRef = une référence de la liste ; camera pointe la zone du schéma commentée à ce moment (focusX/focusY en % depuis le coin haut gauche, fromScale 1 à 1,3, toScale 1 à 2,5) ; calloutLabel nomme l'élément montré ;
 - generated_diagram : schéma 2D construit à partir de la STRUCTURE que tu décris dans generatedDiagrams (voir ci-dessous) ; generatedDiagramRef = sa référence (G1, G2) ; focusNodeId = l'id du nœud commenté à ce moment, ou null pour la vue d'ensemble ;
-- kinetic_text : highlightText = le mot-clé, la valeur ou la formule à retenir (40 caractères max) ;
+- kinetic_text : highlightText = expression courte, mot-clé, valeur chiffrée ou formule à retenir (2 à 5 mots, 40 caractères max, sans phrase complète) ;
 - comparison_card : comparison avec 2 colonnes de 2 à 4 éléments courts (ex. procaryote / eucaryote) ;
 - priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie, équation/formule, échelle/ordre de grandeur), sinon kinetic_text ou comparison_card ;
 - utiliser au moins un schéma du cours s'il y en a ; mettre null dans les champs qui ne concernent pas le visuel choisi.
