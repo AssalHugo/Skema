@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { toSsmlUnits } from "@/lib/tts/ssml";
 import { EpisodeScript, annotatedScript, scriptPrompt, scriptWordCount } from "./script";
-import { buildDisplaySegments, buildStoryboard, normalizeCamera, sceneWordRanges, shuffleQuiz } from "./storyboard";
+import { buildDisplaySegments, buildStoryboard, clipHighlight, fallbackHighlight, normalizeCamera, sceneWordRanges, shuffleQuiz } from "./storyboard";
 
 const words = (n: number, prefix = "mot") => Array.from({ length: n }, (_, i) => `${prefix}${i}`).join(" ");
 
@@ -240,5 +240,26 @@ describe("shuffleQuiz", () => {
   it("nettoie les annotations éventuelles", () => {
     const q = shuffleQuiz({ ...quiz, choices: ["l'[ATP|a té pé]", "x", "y", "z"] }, "s");
     assert.ok(q.choices.includes("l'ATP"));
+  });
+});
+
+describe("highlightText et repli kinetic_text", () => {
+  it("clipHighlight coupe à la frontière de mot sans troncature brutale", () => {
+    assert.equal(clipHighlight("Un [nucléide|nucléide] est caractérisé par le couple Z et A", 44), "Un nucléide est caractérisé par le couple Z");
+    assert.equal(clipHighlight("Les isobares ont au contraire le même nombre de masse", 44), "Les isobares ont au contraire le même nombre");
+    assert.equal(clipHighlight("Les isobares ont au contraire le même A de masse", 42), "Les isobares ont au contraire le même A");
+    assert.ok(!clipHighlight("Ce noyau atomique contient A nucléons, composés de Z protons", 44)?.endsWith("…"));
+  });
+
+  it("fallbackHighlight réutilise calloutLabel ou extrait une proposition courte sans …", () => {
+    assert.equal(fallbackHighlight("Une très longue phrase de narration scientifique.", "Émission β⁺"), "Émission β⁺");
+    assert.equal(
+      fallbackHighlight("Dans les transformations radioactives, l'énergie varie selon le noyau."),
+      "Dans les transformations radioactives",
+    );
+    assert.equal(
+      fallbackHighlight("Ce noyau atomique contient [A|a] nucléons, donc [Z|zède] protons et [N|ène] neutrons."),
+      "Ce noyau atomique contient A nucléons",
+    );
   });
 });

@@ -62,6 +62,54 @@ const DEFAULT_CAMERA: CameraMotion = { fromScale: 1, toScale: 1.25, focusX: 50, 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
+const DANGLING_FR_WORDS = new Set([
+  "de", "du", "des", "le", "la", "les", "un", "une", "et", "ou",
+  "à", "en", "par", "pour", "avec", "donc", "mais", "car", "qui",
+  "que", "dans", "sur", "au", "aux", "son", "sa", "ses", "ce", "cet", "cette",
+]);
+
+/** Coupe un texte proprement à la frontière de mot sans troncature brutale (« … » uniquement si un mot seul dépasse max). */
+export function clipHighlight(text: string | null | undefined, max = 44): string | undefined {
+  if (!text) return undefined;
+  const clean = displayText(text).replace(/\s+/g, " ").trim();
+  if (!clean) return undefined;
+  if (clean.length <= max) return clean;
+  const words = clean.split(" ");
+  const kept: string[] = [];
+  let len = 0;
+  for (const w of words) {
+    const nextLen = len ? len + 1 + w.length : w.length;
+    if (nextLen > max) break;
+    kept.push(w);
+    len = nextLen;
+  }
+  if (!kept.length) return `${clean.slice(0, max - 1).trimEnd()}…`;
+  while (kept.length > 2 && DANGLING_FR_WORDS.has(kept[kept.length - 1].toLowerCase().replace(/[,;:.!?…]+$/u, ""))) {
+    kept.pop();
+  }
+  return kept.join(" ").replace(/[,;:]+$/u, "").trim();
+}
+
+/**
+ * Repli propre pour `kinetic_text` quand `highlightText` est absent :
+ * réutilise `calloutLabel` si présent, sinon extrait la 1re phrase ou proposition
+ * courte (≤ max car.) sans troncature brutale au milieu d'un mot.
+ */
+export function fallbackHighlight(narration: string, calloutLabel?: string, max = 44): string | undefined {
+  if (calloutLabel?.trim()) return clipHighlight(calloutLabel, max);
+  const clean = displayText(narration).replace(/\s+/g, " ").trim();
+  if (!clean) return undefined;
+  const firstSentence = clean.split(/(?<=[.!?…])\s+/u)[0]?.trim() ?? clean;
+  if (firstSentence.length <= max) return firstSentence;
+  const clauses = firstSentence
+    .split(/[,;:]\s+|\s+[—–-]\s+/u)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const shortClause = clauses.find((c) => c.length >= 8 && c.length <= max);
+  if (shortClause) return shortClause.replace(/[,;:]+$/u, "").trim();
+  return clipHighlight(clauses[0] ?? firstSentence, max);
+}
+
 /** Texte affiché propre (annotations éventuelles résolues), tronqué. */
 function label(text: string | null | undefined, max: number): string | undefined {
   if (!text) return undefined;
@@ -209,7 +257,7 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       endWord: r.end,
       visualType,
       calloutLabel: label(s.calloutLabel, 40),
-      highlightText: label(s.highlightText, 40),
+      highlightText: clipHighlight(s.highlightText, 44),
     };
     if (visualType === "diagram" && diagram) {
       Object.assign(scene, {
@@ -232,8 +280,8 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
     }
     if (visualType === "comparison_card") scene.comparison = comparison;
     if (visualType === "kinetic_text" && !scene.highlightText) {
-      // Repli : la première phrase de la scène, en version affichée.
-      scene.highlightText = label(displayText(s.narration).split(/(?<=[.!?…])\s/u)[0], 40);
+      // Repli : calloutLabel ou proposition/segment court de la scène, sans coupure mid-mot.
+      scene.highlightText = fallbackHighlight(s.narration, scene.calloutLabel);
     }
     return scene;
   });
