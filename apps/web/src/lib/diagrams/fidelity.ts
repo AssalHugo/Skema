@@ -52,6 +52,7 @@ export interface FidelityVerdict {
 export function fidelityElements(spec: DiagramSpec): { key: string; text: string }[] {
   return [
     ...(spec.title ? [{ key: "title", text: `titre « ${spec.title} »` }] : []),
+    ...(spec.formula ? [{ key: "formula", text: `formule « ${spec.formula} »` }] : []),
     ...(spec.summary ?? []).map((s, i) => ({ key: `summary:${i}`, text: `bilan « ${s} »` })),
     ...(spec.compartments ?? []).map((c) => ({ key: `compartment:${c.id}`, text: `compartiment « ${c.label} »` })),
   ];

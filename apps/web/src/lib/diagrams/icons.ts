@@ -19,6 +19,11 @@ export const DIAGRAM_ICONS = [
   "anaphase",
   "telophase",
   "cytokinesis",
+  "atom",
+  "wave",
+  "radiation",
+  "energy",
+  "shield",
 ] as const satisfies readonly DiagramIcon[];
 
 export type IconPrimitive =
@@ -97,5 +102,30 @@ export const ICON_GLYPHS: Record<DiagramIcon, readonly IconPrimitive[]> = {
     { kind: "circle", cx: 22, cy: 8, r: 2.2, sw: 1.3 },
     { kind: "circle", cx: 14, cy: 23, r: 2.2, sw: 1.3 },
     { kind: "path", d: "M8 9.5 L11.5 12 M20 9.5 L16.5 12 M14 17.2 L14 20.8", sw: 1.2 },
+  ],
+  atom: [
+    { kind: "circle", cx: 14, cy: 14, r: 2.3, fill: true },
+    { kind: "ellipse", cx: 14, cy: 14, rx: 11, ry: 4.5, sw: 1.3 },
+    { kind: "path", d: "M6 6 C10 10 18 18 22 22", sw: 1.2, opacity: 0.7 },
+    { kind: "path", d: "M22 6 C18 10 10 18 6 22", sw: 1.2, opacity: 0.7 },
+  ],
+  wave: [
+    { kind: "path", d: "M2 14 Q6 5 10 14 T18 14 T26 14", sw: 1.7 },
+    { kind: "line", x1: 2, y1: 14, x2: 26, y2: 14, dash: "2 2", sw: 1, opacity: 0.45 },
+  ],
+  radiation: [
+    { kind: "circle", cx: 14, cy: 14, r: 2.2, fill: true },
+    { kind: "path", d: "M14 14 L9 5.5 A10 10 0 0 1 19 5.5 Z", fill: true, opacity: 0.75 },
+    { kind: "path", d: "M14 14 L23.5 14 A10 10 0 0 1 19 22.5 Z", fill: true, opacity: 0.75 },
+    { kind: "path", d: "M14 14 L9 22.5 A10 10 0 0 1 4.5 14 Z", fill: true, opacity: 0.75 },
+  ],
+  energy: [
+    { kind: "circle", cx: 14, cy: 14, r: 10.5, sw: 1.3, opacity: 0.5 },
+    { kind: "path", d: "M15.5 6 L9.5 15 H14 L12.5 22 L18.5 13 H14 Z", fill: true, opacity: 0.35 },
+    { kind: "path", d: "M15.5 6 L9.5 15 H14 L12.5 22 L18.5 13 H14 Z", sw: 1.4 },
+  ],
+  shield: [
+    { kind: "path", d: "M14 3.5 L23 7 V13.5 C23 19 19 22.8 14 24.5 C9 22.8 5 19 5 13.5 V7 Z", fill: true, opacity: 0.22 },
+    { kind: "path", d: "M14 3.5 L23 7 V13.5 C23 19 19 22.8 14 24.5 C9 22.8 5 19 5 13.5 V7 Z", sw: 1.5 },
   ],
 };

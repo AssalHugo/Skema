@@ -756,3 +756,149 @@ describe("rétrocompatibilité 1.1", () => {
     assert.ok(Object.values(g.reveal.nodes).every((t) => t >= first.startMs));
   });
 });
+
+describe("gabarits généralistes (equation et scale)", () => {
+  const eqSpec: DiagramSpec = {
+    template: "equation",
+    theme: "ocean",
+    title: "Conversion interne",
+    formula: "Ec = ΔE - El",
+    nodes: [
+      { id: "ec", label: "Ec", sublabel: "Énergie cinétique", badge: "Spectre de raies", group: "Résultat" },
+      { id: "de", label: "ΔE", sublabel: "Énergie de transition", badge: "Noyau excité", group: "Apport" },
+      { id: "el", label: "El", sublabel: "Énergie de liaison", badge: "Couche K ou L", group: "Seuil" },
+    ],
+    edges: [],
+  };
+
+  const scaleSpec: DiagramSpec = {
+    template: "scale",
+    theme: "amber",
+    title: "Pénétration des rayonnements",
+    nodes: [
+      { id: "alpha", label: "Rayonnement α", sublabel: "Arrêté par papier", badge: "< 0,1 mm", icon: "radiation", scaleValue: 12 },
+      { id: "beta", label: "Rayonnement β", sublabel: "Arrêté par aluminium", badge: "Quelques mm", icon: "wave", scaleValue: 48 },
+      { id: "gamma", label: "Rayonnements X et γ", sublabel: "Atténués par plomb", badge: "Très pénétrants", icon: "shield", scaleValue: 96 },
+    ],
+    edges: [],
+  };
+
+  it("valide equation (formule obligatoire) et scale (scaleValue borné)", () => {
+    const missingFormula: DiagramSpecInput = {
+      ref: "G1",
+      template: "equation",
+      title: "Demi-vie",
+      nodes: [
+        { id: "t", label: "T", group: null },
+        { id: "l", label: "λ", group: null },
+      ],
+      edges: [],
+    };
+    assert.ok(diagramSpecIssues(missingFormula).some((m) => m.includes("equation sans formule")));
+
+    const validEq: DiagramSpecInput = {
+      ...missingFormula,
+      formula: "T = ln(2) / λ",
+    };
+    assert.deepEqual(diagramSpecIssues(validEq), []);
+    assert.equal(toDiagramSpec(validEq).formula, "T = ln(2) / λ");
+
+    const scInput: DiagramSpecInput = {
+      ref: "G2",
+      template: "scale",
+      title: "Ordres de grandeur",
+      nodes: [
+        { id: "noyau", label: "Noyau", badge: "10⁻¹⁴ m", group: null, scaleValue: 15 },
+        { id: "atome", label: "Atome", badge: "10⁻¹⁰ m", group: null, scaleValue: 95 },
+      ],
+      edges: [],
+    };
+    assert.deepEqual(diagramSpecIssues(scInput), []);
+    assert.equal(toDiagramSpec(scInput).nodes[0].scaleValue, 15);
+  });
+
+  it("vérifie la formule dans la fidélité des éléments", () => {
+    const prompt = fidelityPrompt([{ page: 1, text: "Ec = ΔE - El" }], null, [{ ref: "G1", spec: eqSpec }]);
+    assert.ok(prompt.includes("formule « Ec = ΔE - El »"));
+    const vFail = fidelityVerdict(eqSpec, {
+      ref: "G1",
+      nodes: eqSpec.nodes.map((n) => ({ id: n.id, attested: true, evidence: "ok" })),
+      edges: [],
+      elements: [
+        { key: "title", attested: true, evidence: "ok" },
+        { key: "formula", attested: false, evidence: null },
+      ],
+    });
+    assert.equal(vFail.ok, false);
+    assert.deepEqual(vFail.unsupportedElements, ["formula"]);
+  });
+
+  it("met en page equation et scale sans chevauchement et dans le viewBox (déterministe)", async () => {
+    const eqLayout1 = await layoutDiagram(eqSpec);
+    const eqLayout2 = await layoutDiagram(eqSpec);
+    assert.deepEqual(eqLayout1, eqLayout2);
+    assert.ok(eqLayout1.formula);
+    const eqBoxes = [eqLayout1.formula, ...Object.values(eqLayout1.nodes)];
+    for (let i = 0; i < eqBoxes.length; i++) {
+      const b = eqBoxes[i];
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= eqLayout1.width && b.y + b.h <= eqLayout1.height);
+      for (let j = i + 1; j < eqBoxes.length; j++) {
+        assert.equal(overlaps(b, eqBoxes[j], 2), false);
+      }
+    }
+
+    const scLayout1 = await layoutDiagram(scaleSpec);
+    const scLayout2 = await layoutDiagram(scaleSpec);
+    assert.deepEqual(scLayout1, scLayout2);
+    assert.ok(scLayout1.scaleAxis);
+    assert.equal(scLayout1.scaleAxis.ticks.length, 3);
+    assert.ok(scLayout1.scaleAxis.ticks[0].ratio < scLayout1.scaleAxis.ticks[2].ratio);
+    const scBoxes = Object.values(scLayout1.nodes);
+    for (let i = 0; i < scBoxes.length; i++) {
+      const b = scBoxes[i];
+      assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= scLayout1.width && b.y + b.h <= scLayout1.height);
+      for (let j = i + 1; j < scBoxes.length; j++) {
+        assert.equal(overlaps(b, scBoxes[j], 2), false);
+      }
+    }
+  });
+
+  it("cale les termes d'une équation via sublabel si le symbole n'est pas prononcé tel quel", () => {
+    const words: WordTimestamp[] = [
+      { word: "L'énergie", startMs: 1000, endMs: 1400 },
+      { word: "cinétique", startMs: 1400, endMs: 1800 },
+      { word: "vaut", startMs: 1800, endMs: 2100 },
+      { word: "l'énergie", startMs: 2100, endMs: 2400 },
+      { word: "de", startMs: 2400, endMs: 2500 },
+      { word: "transition", startMs: 2500, endMs: 3000 },
+      { word: "moins", startMs: 3000, endMs: 3300 },
+      { word: "l'énergie", startMs: 3300, endMs: 3600 },
+      { word: "de", startMs: 3600, endMs: 3700 },
+      { word: "liaison.", startMs: 3700, endMs: 4200 },
+    ];
+    const rev = computeReveal(
+      eqSpec,
+      [{ startMs: 1000, endMs: 4500, startWord: 0, endWord: words.length }],
+      words,
+    );
+    assert.ok(rev.nodes.ec < rev.nodes.de);
+    assert.ok(rev.nodes.de < rev.nodes.el);
+  });
+
+  it("rend equation et scale de façon pure et déterministe dans GeneratedDiagram", async () => {
+    const eqLayout = await layoutDiagram(eqSpec);
+    const scLayout = await layoutDiagram(scaleSpec);
+    const eqTree = GeneratedDiagram({
+      diagram: { id: "G1", spec: eqSpec, layout: eqLayout, reveal: { nodes: { ec: 0, de: 1500, el: 3000 }, edges: {} } },
+      tMs: 2000,
+      focusNodeId: "de",
+    });
+    const scTree = GeneratedDiagram({
+      diagram: { id: "G2", spec: scaleSpec, layout: scLayout, reveal: { nodes: { alpha: 0, beta: 1000, gamma: 2000 }, edges: {} } },
+      tMs: 1500,
+      focusNodeId: "beta",
+    });
+    assert.ok(isValidElement(eqTree));
+    assert.ok(isValidElement(scTree));
+  });
+});

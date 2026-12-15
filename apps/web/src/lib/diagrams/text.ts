@@ -29,6 +29,9 @@ export const EDGE_LABEL_PAD_X = 8;
 
 export const TITLE_FONT = 16.5;
 export const TITLE_HEIGHT = 34;
+export const FORMULA_FONT = 20;
+export const FORMULA_HEIGHT = 56;
+export const SCALE_BAR_HEIGHT = 12;
 export const LEGEND_HEIGHT = 28;
 
 /**

@@ -242,3 +242,65 @@ describe("shuffleQuiz", () => {
     assert.ok(q.choices.includes("l'ATP"));
   });
 });
+
+describe("gabarits equation et scale dans EpisodeScript", () => {
+  it("valide un script proposant un schéma equation et un schéma scale", () => {
+    const script = sampleScript();
+    script.generatedDiagrams = [
+      {
+        ref: "G1",
+        template: "equation",
+        theme: "ocean",
+        title: "Conversion interne",
+        formula: "Ec = ΔE - El",
+        nodes: [
+          { id: "ec", label: "Ec", sublabel: "Énergie cinétique", group: "Résultat" },
+          { id: "de", label: "ΔE", sublabel: "Transition", group: "Apport" },
+          { id: "el", label: "El", sublabel: "Liaison", group: "Seuil" },
+        ],
+        edges: [],
+      },
+      {
+        ref: "G2",
+        template: "scale",
+        theme: "amber",
+        title: "Pénétration",
+        nodes: [
+          { id: "a", label: "α", badge: "< 0,1 mm", group: null, scaleValue: 10 },
+          { id: "b", label: "β", badge: "Quelques mm", group: null, scaleValue: 45 },
+          { id: "g", label: "γ", badge: "Très pénétrant", group: null, scaleValue: 95 },
+        ],
+        edges: [],
+      },
+    ];
+    script.scenes[0] = {
+      ...script.scenes[0],
+      visualType: "generated_diagram",
+      diagramRef: null,
+      generatedDiagramRef: "G1",
+      focusNodeId: "ec",
+    };
+    script.scenes[1] = {
+      ...script.scenes[1],
+      visualType: "generated_diagram",
+      diagramRef: null,
+      generatedDiagramRef: "G2",
+      focusNodeId: "a",
+    };
+    const parsed = EpisodeScript.safeParse(script);
+    assert.equal(parsed.success, true);
+
+    const prompt = scriptPrompt({
+      discipline: "physique",
+      chapterTitle: "Radioactivité",
+      conceptTitle: "Conversion interne",
+      summary: null,
+      keywords: [],
+      sourcePages: [1],
+      sourceText: [{ page: 1, text: "Ec = ΔE - El" }],
+      diagrams: [],
+    });
+    assert.ok(prompt.includes("equation"));
+    assert.ok(prompt.includes("scale"));
+  });
+});

@@ -131,20 +131,55 @@ export function SceneVisual({
 
   if (scene.visualType === "comparison_card" && scene.comparison) {
     const c = scene.comparison;
-    const columns: [string, string[], string][] = [
-      [c.leftTitle, c.leftItems, "text-sky-300 border-sky-300/30 bg-sky-300/5"],
-      [c.rightTitle, c.rightItems, "text-violet-300 border-violet-300/30 bg-violet-300/5"],
+    const columns: {
+      title: string;
+      items: string[];
+      cardClass: string;
+      dotClass: string;
+      badgeClass: string;
+      barClass: string;
+    }[] = [
+      {
+        title: c.leftTitle,
+        items: c.leftItems,
+        cardClass: "text-sky-300 border-sky-300/35 bg-sky-300/[0.06]",
+        dotClass: "bg-sky-400",
+        badgeClass: "bg-sky-400/20 text-sky-200",
+        barClass: "border-l-2 border-l-sky-400/70",
+      },
+      {
+        title: c.rightTitle,
+        items: c.rightItems,
+        cardClass: "text-violet-300 border-violet-300/35 bg-violet-300/[0.06]",
+        dotClass: "bg-violet-400",
+        badgeClass: "bg-violet-400/20 text-violet-200",
+        barClass: "border-l-2 border-l-violet-400/70",
+      },
     ];
     const total = c.leftItems.length + c.rightItems.length;
     // Les lignes apparaissent au fil de la scène (sur ses 70 premiers pourcents).
     const shown = Math.ceil(Math.min(1, progress / 0.7) * total);
     return (
-      <div className="grid h-full w-full grid-cols-2 content-center gap-3">
-        {columns.map(([title, items, tone], col) => (
-          <div key={col} className={`flex flex-col gap-2 rounded-3xl border p-4 ${tone}`}>
-            <p className="font-display text-base font-extrabold uppercase tracking-wide">{title}</p>
+      <div className="relative grid h-full w-full grid-cols-2 content-center gap-3">
+        <span
+          aria-hidden
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-full border border-player-line bg-player-bg/95 px-2.5 py-1 text-[10px] font-black tracking-widest text-player-text/80 shadow-md backdrop-blur"
+        >
+          VS
+        </span>
+        {columns.map((colData, col) => (
+          <div key={col} className={`flex flex-col gap-2.5 rounded-3xl border p-4 shadow-inner ${colData.cardClass}`}>
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-2 font-display text-base font-extrabold uppercase tracking-wide">
+                <span aria-hidden className={`size-2 shrink-0 rounded-full ${colData.dotClass}`} />
+                {colData.title}
+              </p>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${colData.badgeClass}`}>
+                {colData.items.length}
+              </span>
+            </div>
             <ul className="flex flex-col gap-2 text-[0.9rem] leading-snug text-player-text">
-              {items.map((it, k) => {
+              {colData.items.map((it, k) => {
                 const visible = comparisonItemOrder(col as 0 | 1, k, c.leftItems.length, c.rightItems.length) < Math.max(1, shown);
                 return (
                   <motion.li
@@ -152,9 +187,12 @@ export function SceneVisual({
                     initial={false}
                     animate={{ opacity: visible ? 1 : 0, x: visible ? 0 : col === 0 ? -12 : 12 }}
                     transition={{ duration: 0.3 }}
-                    className="rounded-xl bg-white/4 px-2 py-1.5"
+                    className={`flex items-start gap-2 rounded-xl bg-white/[0.05] px-2.5 py-1.5 ${colData.barClass}`}
                   >
-                    {it}
+                    <span className={`mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-md text-[10px] font-bold ${colData.badgeClass}`}>
+                      {k + 1}
+                    </span>
+                    <span>{it}</span>
                   </motion.li>
                 );
               })}
