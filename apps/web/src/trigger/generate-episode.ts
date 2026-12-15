@@ -21,6 +21,7 @@ import { prepareGeneratedDiagrams } from "@/lib/diagrams/prepare";
 import { getDb, schema } from "@/lib/db";
 import type { ChapterBatch } from "@/lib/db/schema";
 import { EpisodeScript, SCRIPT_SYSTEM, SCRIPT_WORDS, annotatedScript, scriptPrompt, scriptWordCount } from "@/lib/episodes/script";
+import { prepareSceneIllustrations } from "@/lib/episodes/illustrations";
 import { HOOK_MAX_MS, buildStoryboard, type StoryboardDiagram } from "@/lib/episodes/storyboard";
 import { courseKeys } from "@/lib/ingest/keys";
 import { deleteObjects, getObjectBytes, getPresignedDownloadUrl, getPublicAssetUrl, uploadBufferToR2 } from "@/lib/storage/r2";
@@ -136,15 +137,21 @@ export const generateEpisode = schemaTask({
     const unannotated = findUnannotatedTerms(fullScript);
     if (unannotated.length) logger.warn("Termes non annotés (prononciation à vérifier)", { unannotated });
 
-    // 3. Schémas générés (fidélité + mise en page) et voix-off en parallèle (indépendants).
+    // 3. Schémas générés, illustrations IA et voix-off en parallèle (indépendants).
     await db.update(episodes).set({ status: "tts", title: script.data.title.slice(0, 160) }).where(eq(episodes.id, episode.id));
-    const [generated, tts] = await Promise.all([
+    const [generated, illustrationsResult, tts] = await Promise.all([
       abortIfPermanent(() =>
         prepareGeneratedDiagrams(script.data, { sourceText, summary: concept.summary }, {
           ...ctx,
           metadata: { conceptId },
         }),
       ),
+      prepareSceneIllustrations(script.data, {
+        ...ctx,
+        deps: {
+          onWarn: (msg, details) => logger.warn(msg, details),
+        },
+      }),
       abortIfPermanent(() => synthesizeWithFallback({ annotatedText: fullScript }, { task: "episode.tts", ...ctx })),
     ]);
     if (generated.metrics.rejected) logger.warn("Schémas générés refusés (repli kinetic_text)", { generated: generated.metrics });
@@ -157,6 +164,7 @@ export const generateEpisode = schemaTask({
       script: script.data,
       diagrams: refs,
       generatedDiagrams: generated.diagrams,
+      illustrations: illustrationsResult.illustrations,
       wordTimings: tts.wordTimings,
       durationMs: tts.durationMs,
       audioUrl,
@@ -164,7 +172,7 @@ export const generateEpisode = schemaTask({
       seed: episode.id,
     });
 
-    const costUsd = script.costUsd + generated.costUsd + tts.costUsd;
+    const costUsd = script.costUsd + generated.costUsd + illustrationsResult.costUsd + tts.costUsd;
     const metrics = {
       words,
       wordsInRange: words >= SCRIPT_WORDS.min && words <= SCRIPT_WORDS.max,
@@ -173,6 +181,8 @@ export const generateEpisode = schemaTask({
       diagramsOffered: diagrams.length,
       generatedDiagramScenes: storyboard.scenes.filter((s) => s.visualType === "generated_diagram").length,
       generatedDiagrams: generated.metrics,
+      illustrationScenes: storyboard.scenes.filter((s) => s.visualType === "illustration").length,
+      illustrations: illustrationsResult.metrics,
       sourcePagesText: sourceText.length,
       hookEndMs: storyboard.hookEndMs,
       hookUnder5s: storyboard.hookEndMs <= HOOK_MAX_MS,
@@ -189,7 +199,12 @@ export const generateEpisode = schemaTask({
         latencyMs: tts.latencyMs,
         bytes: tts.audioBuffer.length,
       },
-      costUsd: { script: script.costUsd, diagramFidelity: generated.costUsd, tts: tts.costUsd },
+      costUsd: {
+        script: script.costUsd,
+        diagramFidelity: generated.costUsd,
+        illustrations: illustrationsResult.costUsd,
+        tts: tts.costUsd,
+      },
     };
 
     await db

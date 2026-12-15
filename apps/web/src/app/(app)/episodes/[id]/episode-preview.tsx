@@ -399,18 +399,19 @@ function QuizSection({ quiz, highlight }: { quiz: Parameters<typeof Quiz>[0]["qu
 }
 
 function SceneVisual({ scene, timeMs }: { scene: StoryboardScene; timeMs: number }) {
-  if (scene.visualType === "diagram" && scene.diagramUrl) {
+  if ((scene.visualType === "diagram" || scene.visualType === "illustration") && scene.diagramUrl) {
+    const isIllustration = scene.visualType === "illustration";
     const cam = scene.cameraMotion ?? { fromScale: 1, toScale: 1, focusX: 50, focusY: 50 };
     const span = Math.max(1, scene.endMs - scene.startMs);
     const p = Math.min(1, Math.max(0, (timeMs - scene.startMs) / span));
     const scale = cam.fromScale + (cam.toScale - cam.fromScale) * p;
     return (
-      <div className="absolute inset-0 flex items-center justify-center bg-white">
-        {/* eslint-disable-next-line @next/next/no-img-element -- WebP déjà optimisé sur R2 */}
+      <div className={`absolute inset-0 flex items-center justify-center ${isIllustration ? "bg-player-surface" : "bg-white"}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- WebP/PNG déjà optimisé sur R2 */}
         <img
           src={scene.diagramUrl}
           crossOrigin="anonymous"
-          alt={scene.calloutLabel ?? "Schéma du cours"}
+          alt={scene.calloutLabel ?? (isIllustration ? "Illustration du concept" : "Schéma du cours")}
           className="max-h-full max-w-full object-contain"
           style={{ transform: `scale(${scale})`, transformOrigin: `${cam.focusX}% ${cam.focusY}%` }}
         />

@@ -29,7 +29,7 @@ export interface DisplaySegment {
   sceneIndex: number;
 }
 
-export type VisualType = "diagram" | "generated_diagram" | "kinetic_text" | "comparison_card";
+export type VisualType = "diagram" | "generated_diagram" | "illustration" | "kinetic_text" | "comparison_card";
 
 // ---------------------------------------------------------------------------
 // Schémas 2D générés (phase 3.5) : le LLM fournit la structure, le serveur la

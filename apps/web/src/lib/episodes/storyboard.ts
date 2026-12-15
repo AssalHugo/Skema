@@ -160,6 +160,8 @@ export interface BuildStoryboardInput {
   diagrams: Map<string, StoryboardDiagram>;
   /** Schémas générés retenus (fidélité vérifiée, mise en page faite), par référence (G1, G2…). */
   generatedDiagrams?: Map<string, PreparedDiagram>;
+  /** Illustrations IA générées (index de scène 0..N-1 → image sur R2). */
+  illustrations?: Map<number, StoryboardDiagram>;
   wordTimings: WordTimestamp[];
   durationMs: number;
   audioUrl: string;
@@ -183,6 +185,7 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
     const diagram = s.diagramRef ? input.diagrams.get(normalizeRef(s.diagramRef)) : undefined;
     const generatedRef = s.generatedDiagramRef ? normalizeRef(s.generatedDiagramRef) : undefined;
     const generated = generatedRef ? input.generatedDiagrams?.get(generatedRef) : undefined;
+    const illustration = input.illustrations?.get(i);
     const rawComparison = s.comparison
       ? {
           leftTitle: label(s.comparison.leftTitle, 40) ?? "",
@@ -194,11 +197,12 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
     const comparison =
       rawComparison && rawComparison.leftItems.length && rawComparison.rightItems.length ? rawComparison : undefined;
 
-    // Visuel demandé mais inutilisable (schéma inconnu, comparaison vide) → texte animé.
+    // Visuel demandé mais inutilisable (schéma inconnu, illustration absente, comparaison vide) → texte animé.
     let visualType: VisualType = s.visualType;
     if (visualType === "diagram" && !diagram) visualType = "kinetic_text";
     // Schéma généré absent, refusé par la vérification de fidélité ou sans mise en page → texte animé.
     if (visualType === "generated_diagram" && !generated) visualType = "kinetic_text";
+    if (visualType === "illustration" && !illustration) visualType = "kinetic_text";
     if (visualType === "comparison_card" && !comparison) visualType = "kinetic_text";
 
     const scene: StoryboardScene = {
@@ -217,6 +221,15 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
         diagramUrl: diagram.url,
         diagramWidth: diagram.width,
         diagramHeight: diagram.height,
+        cameraMotion: normalizeCamera(s.camera),
+      });
+    }
+    if (visualType === "illustration" && illustration) {
+      Object.assign(scene, {
+        diagramId: illustration.id,
+        diagramUrl: illustration.url,
+        diagramWidth: illustration.width,
+        diagramHeight: illustration.height,
         cameraMotion: normalizeCamera(s.camera),
       });
     }

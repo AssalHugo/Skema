@@ -29,6 +29,22 @@ describe("garde-fou budgétaire (phase 5)", () => {
     assert.deepEqual(before, { input: 0.75, output: 3.75 });
     assert.deepEqual(after, { input: 1.5, output: 7.5 });
   });
+
+  it("calcule le coût par image des modèles Gemini Image", () => {
+    const tokens = { inputTokens: 100, outputTokens: 1290, thinkingTokens: 0, toolUsePromptTokens: 0 };
+    const flashCost = geminiCostUsd("gemini-2.5-flash-image", tokens);
+    // 100 * 0.30 / 1e6 + 1290 * 30 / 1e6 = 0.00003 + 0.0387 = 0.03873
+    assert.ok(Math.abs(flashCost - 0.03873) < 1e-6);
+
+    const flash31Cost = geminiCostUsd("gemini-3.1-flash-image", {
+      inputTokens: 100,
+      outputTokens: 1120,
+      thinkingTokens: 0,
+      toolUsePromptTokens: 0,
+    });
+    // 100 * 0.50 / 1e6 + 1120 * 60 / 1e6 = 0.00005 + 0.0672 = 0.06725
+    assert.ok(Math.abs(flash31Cost - 0.06725) < 1e-6);
+  });
 });
 
 describe("suivi du palier gratuit TTS", () => {

@@ -26,7 +26,7 @@ const Scene = z.object({
     .describe(
       "Texte dit pendant la scène, annoté [affiché|prononcé] pour chaque sigle, nombre, unité, symbole ou exposant",
     ),
-  visualType: z.enum(["diagram", "generated_diagram", "kinetic_text", "comparison_card"]),
+  visualType: z.enum(["diagram", "generated_diagram", "illustration", "kinetic_text", "comparison_card"]),
   diagramRef: z.string().nullable().describe("Référence S1, S2… si visualType = diagram, sinon null"),
   generatedDiagramRef: z
     .string()
@@ -36,6 +36,12 @@ const Scene = z.object({
     .string()
     .nullish()
     .describe("id du nœud du schéma généré commenté pendant la scène (cadrage), ou null pour la vue d'ensemble"),
+  illustrationPrompt: z
+    .string()
+    .nullish()
+    .describe(
+      "Prompt en anglais (1-2 phrases) d'une illustration vectorielle éditoriale 2D sur fond sombre (#0f172a), STRICTEMENT SANS TEXTE NI CHIFFRE NI ÉTIQUETTE, si visualType = illustration, sinon null",
+    ),
   camera: z
     .object({
       fromScale: z.number().describe("Zoom de départ, 1 à 1,3"),
@@ -44,7 +50,7 @@ const Scene = z.object({
       focusY: z.number().describe("Centre de la zone commentée, % de la hauteur du schéma (0 = haut)"),
     })
     .nullable()
-    .describe("Mouvement de caméra sur le schéma (visualType = diagram), sinon null"),
+    .describe("Mouvement de caméra sur le schéma ou l'illustration (visualType = diagram ou illustration), sinon null"),
   calloutLabel: z.string().nullable().describe("Étiquette courte à l'écran (40 caractères max), ou null"),
   highlightText: z
     .string()
@@ -191,9 +197,10 @@ Annotation de prononciation OBLIGATOIRE dans la narration — syntaxe [affiché|
 Visuels de chaque scène :
 - diagram : diagramRef = une référence de la liste ; camera pointe la zone du schéma commentée à ce moment (focusX/focusY en % depuis le coin haut gauche, fromScale 1 à 1,3, toScale 1 à 2,5) ; calloutLabel nomme l'élément montré ;
 - generated_diagram : schéma 2D construit à partir de la STRUCTURE que tu décris dans generatedDiagrams (voir ci-dessous) ; generatedDiagramRef = sa référence (G1, G2) ; focusNodeId = l'id du nœud commenté à ce moment, ou null pour la vue d'ensemble ;
+- illustration : illustration 2D stylisée générée par IA pour une scène conceptuelle, d'accroche ou d'analogie sans schéma du cours ; illustrationPrompt = description en anglais (1 à 2 phrases, style vectoriel éditorial moderne sur fond sombre, STRICTEMENT sans texte, lettre, chiffre ni légende dans l'image) ; camera = léger zoom/pan (fromScale 1 à 1,15, toScale 1,15 à 1,4) ; renseigner aussi highlightText en repli (40 car. max) ;
 - kinetic_text : highlightText = le mot-clé, la valeur ou la formule à retenir (40 caractères max) ;
 - comparison_card : comparison avec 2 colonnes de 2 à 4 éléments courts (ex. procaryote / eucaryote) ;
-- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie), sinon kinetic_text ou comparison_card ;
+- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie), sinon une illustration (max 1 à 2 par capsule, pour accroche ou analogie visuelle forte), sinon kinetic_text ou comparison_card ;
 - utiliser au moins un schéma du cours s'il y en a ; mettre null dans les champs qui ne concernent pas le visuel choisi.
 
 Schémas générés (generatedDiagrams, ${MAX_GENERATED_DIAGRAMS} au plus, [] si inutile) — tu décris une structure, le dessin est automatique :
