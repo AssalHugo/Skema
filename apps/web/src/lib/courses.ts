@@ -1,9 +1,10 @@
 /** Lectures des cours d'un utilisateur (pages et API). */
 import "server-only";
-import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
+import { feedEnv } from "@/lib/env";
 
-const { courses, chapters, concepts, courseDiagrams, episodes } = schema;
+const { courses, chapters, concepts, courseDiagrams, episodes, userProgress } = schema;
 
 export type ChapterMetrics = {
   figures?: number;
@@ -28,6 +29,81 @@ export async function listCourses(userId: string) {
     .where(eq(courses.userId, userId))
     .orderBy(desc(courses.createdAt))
     .limit(50);
+}
+
+/** Seuil (en %) au-delà duquel une capsule compte comme vue, comme dans le tri du feed. */
+const SEEN_PCT = 90;
+
+export type CourseStudyStats = {
+  courseId: string;
+  /** Capsules prêtes (générées, plus extraits YouTube si le feed les mélange). */
+  ready: number;
+  /** Capsules regardées jusqu'au bout (≥ 90 %). */
+  seen: number;
+  /** Révisions dues maintenant (`next_review_at <= now()`). */
+  due: number;
+  /**
+   * Capsules nouvelles ou pas finies (< 90 %) et non dues : la 2ᵉ catégorie du tri de
+   * `getFeedForUser`. `due + fresh` est donc ce que `/feed` place en tête.
+   */
+  fresh: number;
+  /** Durée cumulée des révisions dues, en secondes (60 s si la durée est inconnue). */
+  dueSec: number;
+  /** Durée cumulée des capsules `fresh`, en secondes (60 s si la durée est inconnue). */
+  freshSec: number;
+  /** Quiz réussis / quiz répondus. */
+  quizCorrect: number;
+  quizAnswered: number;
+};
+
+/** Progression par cours pour l'accueil : capsules prêtes, vues, révisions dues, quiz. */
+export async function getStudyStats(userId: string): Promise<CourseStudyStats[]> {
+  const engines =
+    feedEnv().FEED_GENERATED_PER_YOUTUBE > 0
+      ? (["generated", "youtube_clip", "youtube_short"] as const)
+      : (["generated"] as const);
+  // Mêmes catégories que le tri de `getFeedForUser` : 0 = dues, 1 = jamais terminées (non dues).
+  const dueCond = sql`${userProgress.nextReviewAt} is not null and ${userProgress.nextReviewAt} <= now()`;
+  const freshCond = sql`not (${dueCond}) and coalesce(${userProgress.watchedPct}, 0) < ${SEEN_PCT}`;
+  // Durée réelle : `duration_sec`, sinon la longueur du segment YouTube, sinon 60 s (comme `feedItemDurationMs`).
+  const durSec = sql`coalesce(${episodes.durationSec}, case when ${episodes.engineType} <> 'generated' then ${episodes.ytEndSec} - coalesce(${episodes.ytStartSec}, 0) end, 60)`;
+  // Mêmes capsules que celles que `getFeedForUser` sait jouer : un concept, et un storyboard
+  // (générée) ou un segment complet (YouTube). Sinon les chiffres ne correspondraient pas au feed.
+  const playable = sql`${episodes.conceptId} is not null and (
+    (${episodes.engineType} = 'generated' and ${episodes.storyboardJson} is not null)
+    or (${episodes.engineType} <> 'generated' and ${episodes.youtubeVideoId} is not null and ${episodes.ytEndSec} is not null)
+  )`;
+  const rows = await getDb()
+    .select({
+      courseId: episodes.courseId,
+      ready: count(),
+      seen: sql<number>`count(*) filter (where coalesce(${userProgress.watchedPct}, 0) >= ${SEEN_PCT})`,
+      due: sql<number>`count(*) filter (where ${dueCond})`,
+      fresh: sql<number>`count(*) filter (where ${freshCond})`,
+      dueSec: sql<number>`coalesce(sum(${durSec}) filter (where ${dueCond}), 0)::float8`,
+      freshSec: sql<number>`coalesce(sum(${durSec}) filter (where ${freshCond}), 0)::float8`,
+      quizCorrect: sql<number>`count(*) filter (where ${userProgress.quizCorrect} is true)`,
+      quizAnswered: sql<number>`count(*) filter (where ${userProgress.quizCorrect} is not null)`,
+    })
+    .from(episodes)
+    .innerJoin(courses, eq(episodes.courseId, courses.id))
+    .leftJoin(userProgress, and(eq(userProgress.episodeId, episodes.id), eq(userProgress.userId, userId)))
+    .where(
+      and(eq(courses.userId, userId), eq(episodes.status, "ready"), inArray(episodes.engineType, [...engines]), playable),
+    )
+    .groupBy(episodes.courseId);
+  return rows.map((r) => ({
+    // Jointure interne sur `courses` : jamais nul ici.
+    courseId: r.courseId ?? "",
+    ready: Number(r.ready),
+    seen: Number(r.seen),
+    due: Number(r.due),
+    fresh: Number(r.fresh),
+    dueSec: Number(r.dueSec),
+    freshSec: Number(r.freshSec),
+    quizCorrect: Number(r.quizCorrect),
+    quizAnswered: Number(r.quizAnswered),
+  }));
 }
 
 export async function getCourseOverview(userId: string, courseId: string) {

@@ -1,10 +1,14 @@
 "use client";
 import { motion } from "framer-motion";
 import Link from "next/link";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { buttonClass } from "@/components/ui/button";
+import { Highlight } from "@/components/ui/highlight";
+import { IconClose, IconPlay, IconSwipeUp, IconTap, IconVolume, Spinner } from "@/components/ui/icons";
 import { feedItemDurationMs, type FeedItem, type ProgressUpdate } from "@/lib/feed/types";
 import { mountedWindow, nextRate } from "@/lib/player/timeline";
 import { silentWavDataUri } from "@/lib/player/youtube";
+import { minutes as approxMinutes, NBSP, nf, plural } from "@/lib/ui/fr";
 import { LiveCapsulePlayer } from "./LiveCapsulePlayer";
 import { YouTubeSegmentPlayer } from "./YouTubeSegmentPlayer";
 
@@ -193,22 +197,30 @@ export function VerticalFeed({
 
   if (items.length === 0) {
     return (
-      <main className="flex h-[100dvh] flex-col items-center justify-center gap-4 px-8 text-center">
-        <p className="text-2xl font-bold">Aucune capsule prête</p>
-        <p className="text-muted">Génère les capsules d&apos;un chapitre depuis la page du cours, puis reviens ici.</p>
-        <Link href={exitHref} className="rounded-xl bg-accent px-5 py-3 font-semibold text-black">
-          Retour
+      <main className="player flex min-h-[100dvh] flex-col items-center justify-center-safe bg-player-bg bg-[radial-gradient(90%_60%_at_50%_30%,#1A1D26_0%,#0D0F15_70%)] px-6 py-10 text-center text-player-text">
+        <LaunchFiche>
+          <h1 className="font-display text-title">Rien à réviser pour l&apos;instant</h1>
+          <p className="mt-2 text-body text-[#5A6377]">Génère les capsules d&apos;un chapitre depuis Mes cours, puis reviens ici.</p>
+        </LaunchFiche>
+        <Link href={exitHref} className={buttonClass({ variant: "primary", size: "lg", tone: "player", full: true, className: "mt-10 max-w-[320px]" })}>
+          Voir mes cours
         </Link>
       </main>
     );
   }
 
   const { from, to } = mountedWindow(active, items.length);
-  const minutes = Math.max(1, Math.round(items.reduce((s, it) => s + feedItemDurationMs(it), 0) / 60000));
+  const totalSec = items.reduce((s, it) => s + feedItemDurationMs(it), 0) / 1000;
   const clips = items.filter((it) => it.kind === "youtube").length;
+  // Chiffres honnêtes : une capsule déjà vue (ligne `user_progress`) revient en révision, les autres sont nouvelles.
+  const toReview = items.filter((it) => it.progress !== null).length;
+  const fresh = items.length - toReview;
+  const titleWords = title.trim().split(/\s+/);
+  const titleLast = titleWords.pop() ?? "";
+  const titleHead = titleWords.join(" ");
 
   return (
-    <div className="fixed inset-0 bg-background">
+    <div className="player fixed inset-0 bg-player-bg text-player-text">
       <div
         ref={scrollerRef}
         className="h-[100dvh] w-full snap-y snap-mandatory overflow-y-scroll overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -257,32 +269,95 @@ export function VerticalFeed({
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-8 bg-[radial-gradient(90%_60%_at_50%_30%,#16362b_0%,#0a0a0a_70%)] px-8 text-center"
+          className="fixed inset-0 z-40 flex flex-col items-center justify-center-safe overflow-y-auto bg-player-bg bg-[radial-gradient(90%_60%_at_50%_30%,#1A1D26_0%,#0D0F15_70%)] px-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-[calc(4.5rem+env(safe-area-inset-top))] text-center"
         >
-          <div className="flex flex-col items-center gap-3">
-            <span className="grid size-16 place-items-center rounded-2xl bg-accent text-3xl font-black text-black">S</span>
-            <p className="text-sm font-semibold uppercase tracking-widest text-accent">Session de révision</p>
-            <h1 className="text-balance text-3xl font-black leading-tight">{title}</h1>
-            <p className="text-white/60">
-              {items.length} capsule{items.length > 1 ? "s" : ""}
-              {clips > 0 && ` dont ${clips} extrait${clips > 1 ? "s" : ""} YouTube`} · ~{minutes} min · quiz après chaque capsule
+          <Link
+            href={exitHref}
+            aria-label="Quitter"
+            className="absolute left-4 top-[calc(0.75rem+env(safe-area-inset-top))] grid size-11 place-items-center rounded-full border border-player-line bg-white/8 text-player-text backdrop-blur focus-visible:rounded-full!"
+          >
+            <IconClose size={22} />
+          </Link>
+          <LaunchFiche lifted={starting}>
+            <p className="text-eyebrow uppercase text-[#5A6377]">Session de révision</p>
+            <h1 className="mt-2 font-display text-display [overflow-wrap:anywhere]">
+              {titleHead && `${titleHead} `}
+              {titleLast && <Highlight>{titleLast}</Highlight>}
+            </h1>
+            <p className="mt-3 font-mono text-mono text-[#5A6377]">
+              {plural(items.length, "capsule", "capsules")} · {approxMinutes(totalSec)}
             </p>
-          </div>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {toReview > 0 && (
+                <li className="inline-flex h-6 items-center rounded-full bg-[#E7ECFB] px-2.5 text-[0.75rem] font-bold text-[#1F3FB8]">
+                  {nf.format(toReview)}
+                  {NBSP}à revoir
+                </li>
+              )}
+              {fresh > 0 && (
+                <li className="inline-flex h-6 items-center rounded-full bg-[#EBEEF5] px-2.5 text-[0.75rem] font-bold text-[#171A23]">
+                  {plural(fresh, "nouvelle", "nouvelles")}
+                </li>
+              )}
+            </ul>
+            {clips > 0 && <p className="mt-2 text-small text-[#5A6377]">dont {plural(clips, "extrait vidéo", "extraits vidéo")}</p>}
+          </LaunchFiche>
           <motion.button
             type="button"
             disabled={starting}
+            aria-busy={starting || undefined}
             whileTap={{ scale: 0.96 }}
             onClick={start}
-            className="w-full max-w-xs rounded-2xl bg-accent py-4 text-lg font-black text-black shadow-[0_10px_40px_-10px_rgba(52,211,153,.7)] disabled:opacity-70"
+            className={buttonClass({ variant: "highlight", size: "xl", tone: "player", full: true, loading: starting, className: "mt-10 max-w-[320px]" })}
           >
-            {starting ? "Démarrage…" : "▶ Lancer la session"}
+            <span aria-hidden className="inline-flex shrink-0">
+              {starting ? <Spinner size={16} /> : <IconPlay size={20} />}
+            </span>
+            {starting ? "Démarrage…" : "Lancer la session"}
           </motion.button>
-          <p className="max-w-xs text-xs text-white/40">Active le son. Swipe vers le haut pour passer à la capsule suivante, touche l&apos;écran pour mettre en pause.</p>
-          <Link href={exitHref} className="text-sm text-white/50 underline underline-offset-4">
-            Retour
+          <ul className="mt-6 flex flex-col gap-2 text-left text-small text-player-muted">
+            <li className="flex items-center gap-2.5">
+              <IconVolume size={18} className="shrink-0" />
+              Monte le son
+            </li>
+            <li className="flex items-center gap-2.5">
+              <IconSwipeUp size={18} className="shrink-0" />
+              <span className="pointer-fine:hidden">Glisse vers le haut pour passer</span>
+              <span className="hidden pointer-fine:inline">Molette ou flèches pour passer</span>
+            </li>
+            <li className="flex items-center gap-2.5">
+              <IconTap size={18} className="shrink-0" />
+              <span className="pointer-fine:hidden">Touche l&apos;écran pour mettre en pause</span>
+              <span className="hidden pointer-fine:inline">Clic pour mettre en pause</span>
+            </li>
+          </ul>
+          <Link href={exitHref} className="mt-4 inline-flex min-h-11 items-center px-2 text-small text-player-muted underline underline-offset-4">
+            Retour aux cours
           </Link>
         </motion.div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Fiche blanche lignée de l'écran de lancement (DESIGN.md §8.7), posée de biais sur deux
+ * fiches sombres. Entre en ressort (rotation −6 → −1,5°, y 20 → 0) ; en mouvement réduit,
+ * `MotionConfig` ne garde que le fondu. `lifted` la fait glisser vers le haut pendant `start()`.
+ */
+function LaunchFiche({ lifted = false, children }: { lifted?: boolean; children: ReactNode }) {
+  return (
+    <div className="relative w-full max-w-[340px]">
+      <div aria-hidden className="absolute inset-0 rotate-3 rounded-[var(--radius-fiche)] bg-player-surface-2" />
+      <div aria-hidden className="absolute inset-0 -rotate-4 rounded-[var(--radius-fiche)] bg-player-surface-2" />
+      <motion.div
+        initial={{ opacity: 0, rotate: -6, y: 20 }}
+        animate={{ opacity: 1, rotate: -1.5, y: lifted ? -24 : 0 }}
+        transition={{ type: "spring", stiffness: 380, damping: 32 }}
+        className="fiche-lined relative rounded-[var(--radius-fiche)] bg-white py-7 pl-11 pr-6 text-left text-[#171A23] shadow-[0_24px_48px_-16px_rgb(0_0_0/0.6)]"
+      >
+        {children}
+      </motion.div>
     </div>
   );
 }

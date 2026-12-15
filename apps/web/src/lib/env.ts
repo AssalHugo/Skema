@@ -121,3 +121,10 @@ export const budgetEnv = lazy(
     TTS_FREE_TIER_WARN_RATIO: emptyToUndefined(z.coerce.number().min(0).max(1).default(0.8)),
   }),
 );
+
+export const devEnv = lazy(
+  z.object({
+    // E-mails (séparés par des virgules) qui voient les « Détails techniques » en production.
+    SKEMA_DEV_EMAILS: emptyToUndefined(z.string().default("")),
+  }),
+);

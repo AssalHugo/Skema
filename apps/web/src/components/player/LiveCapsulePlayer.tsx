@@ -1,6 +1,8 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { buttonClass } from "@/components/ui/button";
+import { IconPlay, IconRefresh, IconVolume } from "@/components/ui/icons";
 import { resolveDiagramPalette } from "@/lib/diagrams/themes";
 import type { GeneratedFeedItem, ProgressUpdate } from "@/lib/feed/types";
 import {
@@ -267,13 +269,13 @@ export function LiveCapsulePlayer({
   const generatedDiagram = findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId);
   const ambientBackground = generatedDiagram
     ? resolveDiagramPalette(generatedDiagram.spec).ambientRadial
-    : "radial-gradient(120% 80% at 50% 0%, #15241f 0%, #0a0a0a 60%)";
+    : "radial-gradient(120% 80% at 50% 0%, #1A1D26 0%, #0D0F15 60%)";
   const showHook = hookVisible(sb.hookEndMs, timeMs);
   const paused = started && active && !playing && !ended && !audioError;
 
   return (
     <div
-      className="relative flex h-full w-full select-none flex-col overflow-hidden transition-[background] duration-500"
+      className="player relative flex h-full w-full select-none flex-col overflow-hidden text-player-text transition-[background] duration-500"
       style={{ background: ambientBackground }}
       onClick={togglePlay}
     >
@@ -296,7 +298,7 @@ export function LiveCapsulePlayer({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ type: "spring", stiffness: 260, damping: 22 }}
-              className="text-balance text-center text-[1.7rem] font-black leading-tight tracking-tight"
+              className="text-balance text-center font-display text-hook"
             >
               {sb.hookTitle}
             </motion.h2>
@@ -340,7 +342,7 @@ export function LiveCapsulePlayer({
                 ref={(el) => {
                   barRefs.current[i] = el;
                 }}
-                className="h-full origin-left rounded-full bg-white will-change-transform"
+                className={`h-full origin-left rounded-full will-change-transform ${i === sceneIndex ? "bg-player-highlight" : "bg-white"}`}
                 style={{ transform: "scaleX(0)" }}
               />
             </div>
@@ -356,7 +358,9 @@ export function LiveCapsulePlayer({
             exit={{ opacity: 0, scale: 1.2 }}
             className="pointer-events-none absolute inset-0 z-10 grid place-items-center"
           >
-            <span className="grid size-20 place-items-center rounded-full bg-black/50 text-3xl backdrop-blur">▶</span>
+            <span className="grid size-[72px] place-items-center rounded-full bg-black/55 text-player-text backdrop-blur">
+              <IconPlay size={28} />
+            </span>
           </motion.div>
         )}
       </AnimatePresence>
@@ -368,9 +372,15 @@ export function LiveCapsulePlayer({
             e.stopPropagation();
             replay();
           }}
-          className="absolute inset-x-8 bottom-1/3 z-20 rounded-2xl bg-accent py-4 font-bold text-black shadow-xl"
+          className={buttonClass({
+            variant: audioError === "blocked" ? "highlight" : "primary",
+            size: "lg",
+            tone: "player",
+            className: "absolute! inset-x-8 bottom-1/3 z-20 mx-auto max-w-[320px]",
+          })}
         >
-          {audioError === "blocked" ? "🔊 Activer le son" : "↻ Réessayer le chargement audio"}
+          {audioError === "blocked" ? <IconVolume size={20} /> : <IconRefresh size={20} />}
+          {audioError === "blocked" ? "Touche pour activer le son" : "Recharger le son"}
         </button>
       )}
 
@@ -381,6 +391,8 @@ export function LiveCapsulePlayer({
           onAnswer={(correct) => reportProgress({ episodeId: item.episodeId, quizCorrect: correct })}
           onReplay={replay}
           onNext={onNext}
+          exitHref={exitHref}
+          count={count}
         />
       )}
     </div>

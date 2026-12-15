@@ -1,6 +1,9 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
+import Link from "next/link";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { buttonClass } from "@/components/ui/button";
+import { IconArrowDown, IconExternal, IconPlay, IconReplay, IconYoutube } from "@/components/ui/icons";
 import type { ProgressUpdate, YoutubeFeedItem } from "@/lib/feed/types";
 import {
   formatClock,
@@ -292,7 +295,7 @@ export function YouTubeSegmentPlayer({
   return (
     <div
       ref={rootRef}
-      className="relative flex h-full w-full select-none flex-col overflow-hidden bg-[radial-gradient(120%_80%_at_50%_0%,#2a1416_0%,#0a0a0a_60%)]"
+      className="player relative flex h-full w-full select-none flex-col overflow-hidden bg-[radial-gradient(120%_80%_at_50%_0%,#1A1D26_0%,#0D0F15_60%)] text-player-text"
       onClick={togglePlay}
     >
       <PlayerHeader
@@ -306,23 +309,21 @@ export function YouTubeSegmentPlayer({
       />
 
       <div className="relative z-10 px-6 pt-4">
-        <p className="mb-1 flex items-center gap-1.5 text-[0.7rem] font-semibold uppercase tracking-widest text-red-400">
-          <span aria-hidden className="grid h-3.5 w-5 place-items-center rounded-[4px] bg-red-500 text-[0.5rem] text-white">
-            ▶
-          </span>
-          Extrait YouTube · {formatClock(duration)}
-        </p>
-        <h2 className="text-balance text-[1.45rem] font-black leading-tight tracking-tight">{item.title}</h2>
+        <h2 className="text-balance font-display text-title">{item.title}</h2>
       </div>
 
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-4 py-4">
         <div
-          className={`relative overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/10 ${
+          className={`relative overflow-hidden rounded-[var(--radius-fiche)] bg-black shadow-[0_24px_48px_-16px_rgb(0_0_0/0.6)] ring-1 ring-player-line ${
             clip.isShort ? "aspect-[9/16] h-full max-w-full" : "aspect-video w-full"
           }`}
         >
           <div ref={hostRef} className="absolute inset-0 [&_iframe]:absolute [&_iframe]:inset-0 [&_iframe]:size-full" />
-          {!ready && <div className="absolute inset-0 animate-pulse bg-white/5" aria-label="Chargement de la vidéo" />}
+          {!ready && (
+            <div className="absolute inset-0 animate-pulse bg-white/5">
+              <span className="sr-only">Chargement de la vidéo</span>
+            </div>
+          )}
         </div>
         <AnimatePresence>
           {paused && (
@@ -332,30 +333,40 @@ export function YouTubeSegmentPlayer({
               exit={{ opacity: 0, scale: 1.2 }}
               className="pointer-events-none absolute inset-0 grid place-items-center"
             >
-              <span className="grid size-20 place-items-center rounded-full bg-black/50 text-3xl backdrop-blur">▶</span>
+              <span className="grid size-[72px] place-items-center rounded-full bg-black/55 text-player-text backdrop-blur">
+                <IconPlay size={28} />
+              </span>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
       <div className="relative z-10 flex flex-col gap-3 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-        <div className="flex items-center justify-between gap-3 px-2 text-sm">
-          <span className="min-w-0 truncate text-white/70">{clip.channelTitle ?? "YouTube"}</span>
+        <div className="flex items-center justify-between gap-3 px-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <IconYoutube size={16} className="shrink-0 text-player-muted" />
+            <p className="flex min-w-0 flex-col">
+              <span className="text-eyebrow uppercase text-player-muted">Extrait vidéo</span>
+              <span className="truncate text-small text-player-muted">{clip.channelTitle ?? "YouTube"}</span>
+            </p>
+          </div>
           <a
             href={youtubeWatchUrl(clip.videoId, clip.startSec)}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="shrink-0 text-xs font-semibold text-white/60 underline underline-offset-4"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-small text-player-muted underline underline-offset-4"
           >
-            Voir sur YouTube ↗
+            Voir sur YouTube
+            <IconExternal size={16} />
+            <span className="sr-only"> (nouvel onglet)</span>
           </a>
         </div>
         <div className="flex items-center gap-3 px-2">
           <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/15" aria-hidden>
-            <div ref={barRef} className="h-full origin-left rounded-full bg-white will-change-transform" style={{ transform: "scaleX(0)" }} />
+            <div ref={barRef} className="h-full origin-left rounded-full bg-player-highlight will-change-transform" style={{ transform: "scaleX(0)" }} />
           </div>
-          <span className="shrink-0 text-xs tabular-nums text-white/50">
+          <span className="shrink-0 font-mono text-mono tnum text-player-muted">
             {formatClock(elapsed)} / {formatClock(duration)}
           </span>
         </div>
@@ -368,9 +379,15 @@ export function YouTubeSegmentPlayer({
             e.stopPropagation();
             startPlayback(false);
           }}
-          className="absolute inset-x-8 bottom-1/4 z-20 rounded-2xl bg-accent py-4 font-bold text-black shadow-xl"
+          className={buttonClass({
+            variant: "highlight",
+            size: "lg",
+            tone: "player",
+            className: "absolute! inset-x-8 bottom-1/4 z-20 mx-auto max-w-[320px]",
+          })}
         >
-          🔊 Activer le son
+          <IconPlay size={20} />
+          Touche pour lancer la vidéo
         </button>
       )}
 
@@ -381,17 +398,32 @@ export function YouTubeSegmentPlayer({
           onAnswer={(correct) => reportProgress({ episodeId: item.episodeId, quizCorrect: correct })}
           onReplay={() => startPlayback(true)}
           onNext={onNext}
+          exitHref={exitHref}
+          count={count}
         />
       )}
       {ended && active && !clip.quiz && (
-        <div className="absolute inset-x-0 bottom-0 z-20 flex gap-2 bg-black/70 px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-5 backdrop-blur-sm" onClick={(e) => e.stopPropagation()}>
-          <button type="button" onClick={() => startPlayback(true)} className="flex-1 rounded-2xl border border-white/15 py-3 text-sm font-semibold">
-            ↺ Revoir
+        <div
+          className="absolute inset-x-0 bottom-0 z-20 flex gap-2 rounded-t-[20px] border-t border-player-line bg-player-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => startPlayback(true)}
+            className={buttonClass({ variant: "secondary", size: "xl", tone: "player", className: "flex-1 px-3" })}
+          >
+            <IconReplay size={20} />
+            Revoir
           </button>
-          {index + 1 < count && (
-            <button type="button" onClick={onNext} className="flex-[2] rounded-2xl bg-accent py-3 text-sm font-bold text-black">
-              Capsule suivante ↓
+          {index + 1 < count ? (
+            <button type="button" onClick={onNext} className={buttonClass({ variant: "highlight", size: "xl", tone: "player", className: "flex-[2] px-3" })}>
+              Capsule suivante
+              <IconArrowDown size={20} />
             </button>
+          ) : (
+            <Link href={exitHref} className={buttonClass({ variant: "highlight", size: "xl", tone: "player", className: "flex-[2] px-3" })}>
+              Terminer la session
+            </Link>
           )}
         </div>
       )}
