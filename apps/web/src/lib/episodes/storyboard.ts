@@ -5,6 +5,7 @@
  */
 import { computeReveal } from "@/lib/diagrams/reveal";
 import { normalizeRef } from "@/lib/diagrams/spec";
+import { normalizeMicroSceneSpec } from "@/lib/micro-scenes/presets";
 import type {
   CameraMotion,
   DiagramLayout,
@@ -244,12 +245,14 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       : undefined;
     const comparison =
       rawComparison && rawComparison.leftItems.length && rawComparison.rightItems.length ? rawComparison : undefined;
+    const microScene = s.visualType === "micro_scene" ? normalizeMicroSceneSpec(s.microScene) : undefined;
 
-    // Visuel demandé mais inutilisable (schéma inconnu, illustration absente, comparaison vide) → texte animé.
+    // Visuel demandé mais inutilisable (schéma inconnu, micro-scène invalide, illustration absente, comparaison vide) → texte animé.
     let visualType: VisualType = s.visualType;
     if (visualType === "diagram" && !diagram) visualType = "kinetic_text";
     // Schéma généré absent, refusé par la vérification de fidélité ou sans mise en page → texte animé.
     if (visualType === "generated_diagram" && !generated) visualType = "kinetic_text";
+    if (visualType === "micro_scene" && !microScene) visualType = "kinetic_text";
     if (visualType === "illustration" && !illustration) visualType = "kinetic_text";
     if (visualType === "comparison_card" && !comparison) visualType = "kinetic_text";
 
@@ -292,9 +295,12 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       });
     }
     if (visualType === "comparison_card") scene.comparison = comparison;
+    if (visualType === "micro_scene" && microScene) scene.microScene = microScene;
     if (visualType === "kinetic_text" && !scene.highlightText) {
-      // Repli : calloutLabel ou proposition/segment court de la scène, sans coupure mid-mot.
-      scene.highlightText = fallbackHighlight(s.narration, scene.calloutLabel);
+      // Repli : valeur clé de la micro-scène éventuelle, sinon calloutLabel ou segment court de la scène.
+      scene.highlightText =
+        label(s.microScene?.primaryValue ?? s.microScene?.accentLabel, 40) ??
+        fallbackHighlight(s.narration, scene.calloutLabel);
     }
     return scene;
   });

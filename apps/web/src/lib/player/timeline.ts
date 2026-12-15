@@ -379,6 +379,7 @@ export function renderKey(
   const scene = sb.scenes[si];
   let step = 0;
   if (scene?.visualType === "comparison_card") step = Math.floor(sceneProgress(scene, t) * 20);
+  else if (scene?.visualType === "micro_scene") step = Math.floor(t / 33);
   else if (scene?.visualType === "generated_diagram") {
     const diagram = findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId);
     if (diagram) step = revealStep(diagram, t);
