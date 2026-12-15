@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
 import type { GeneratedStoryboard, QuizQuestion } from "@/lib/storyboard/types";
 
-const { episodes, courses } = schema;
+const { episodes, courses, concepts } = schema;
 
 export async function getEpisodeForUser(userId: string, episodeId: string) {
   const [row] = await getDb()
@@ -13,6 +13,8 @@ export async function getEpisodeForUser(userId: string, episodeId: string) {
       conceptId: episodes.conceptId,
       courseId: episodes.courseId,
       courseTitle: courses.title,
+      // Chapitre de la notion (lien « Réviser ce chapitre ») ; nul si la notion a disparu.
+      chapterId: concepts.chapterId,
       engineType: episodes.engineType,
       status: episodes.status,
       title: episodes.title,
@@ -31,6 +33,7 @@ export async function getEpisodeForUser(userId: string, episodeId: string) {
     })
     .from(episodes)
     .innerJoin(courses, eq(episodes.courseId, courses.id))
+    .leftJoin(concepts, eq(episodes.conceptId, concepts.id))
     .where(and(eq(episodes.id, episodeId), eq(courses.userId, userId)));
   if (!row) return null;
   return {

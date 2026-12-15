@@ -1,21 +1,256 @@
 @import "tailwindcss";
 
+/* Le thème est résolu par le script inline du <head> : data-theme vaut toujours "light" ou "dark". */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
-  --background: #0a0a0a;
-  --foreground: #ededed;
-  --muted: #a1a1aa;
-  --accent: #34d399;
+  color-scheme: light;
+  /* Surfaces */
+  --bg: #F3F5F9;             /* fond de page : gris-bleu de classeur */
+  --surface: #FFFFFF;        /* fiche bristol, cartes */
+  --surface-2: #EBEEF5;      /* pistes, segmented, survol, squelettes */
+  --surface-raised: #FFFFFF; /* sheets, menus, dialogues (avec --shadow-pop) */
+  --border: #DCE4F1;         /* filets, séparateurs, contour des fiches */
+  --border-strong: #848EA3;  /* bordure de champ, dropzone, bouton secondaire (3,3:1 sur blanc) */
+  /* Texte */
+  --text: #171A23;           /* 16:1 sur --bg */
+  --text-muted: #5A6377;     /* 6:1 sur --surface, 5,5:1 sur --bg */
+  --text-faint: #8A93A6;     /* désactivé ou décoratif uniquement (jamais d'info) */
+  /* Action (Bic) */
+  --primary: #1F3FB8;        /* 8,5:1 sur blanc */
+  --primary-hover: #19349A;
+  --primary-contrast: #FFFFFF;
+  --primary-soft: #E7ECFB;   /* onglet actif, sélection, survol */
+  /* Signature (Stabilo) */
+  --highlight: #FFEF3A;
+  --highlight-contrast: #171A23; /* ~15:1 */
+  --highlight-edge: #D9C400;     /* « épaisseur du feutre » sous le bouton */
+  /* Sémantique */
+  --success: #17703B;        /* 6,1:1 sur blanc */
+  --success-soft: #DDF5D2;
+  --warning: #99500F;        /* 6:1 sur blanc */
+  --warning-soft: #FFE9CC;
+  --danger: #C8302C;         /* 5,4:1 sur blanc */
+  --danger-soft: #FDECEB;
+  --focus: #1F3FB8;
+  /* Dev */
+  --dev-bg: #FFF8D6;
+  --dev-border: #B39A2E;
+  /* Intercalaires de cours (décoratifs, jamais de texte dessus sauf --text) */
+  --tab-1: #FF8BC9; /* rose */
+  --tab-2: #7FD3FF; /* ciel */
+  --tab-3: #C6A6FF; /* lilas */
+  --tab-4: #6FE0CF; /* turquoise */
+  --tab-5: #FFB59C; /* pêche */
+  /* Divers */
+  --scrim: rgb(13 15 21 / 0.45);
+  --statusbar: #171A23;      /* bande sous la barre d'état iOS (voir §5.4) */
+  --shadow-card: 0 1px 0 var(--border), 0 3px 8px -4px rgb(23 26 35 / 0.10);
+  --shadow-pop: 0 12px 32px -8px rgb(23 26 35 / 0.25);
+  --shadow-highlight: 0 2px 0 var(--highlight-edge);
+
+  /* Lecteur : fixe, indépendant du thème */
+  --player-bg: #0D0F15;
+  --player-surface: #191C25;
+  --player-surface-2: #232734;
+  --player-text: #F4F5F8;
+  --player-muted: rgb(244 245 248 / 0.72); /* ≥ 9:1 */
+  --player-faint: rgb(244 245 248 / 0.45); /* décoratif uniquement */
+  --player-line: rgb(255 255 255 / 0.12);
+  --player-caption-box: rgb(13 15 21 / 0.78);
+  --player-focus: #FFE83D;
+  --player-ok-mark: #A6F27F;   /* trait vert « bonne réponse », texte #171A23 dessus */
+  --player-ok-text: #93E6A9;
+  --player-danger: #FF7A72;
+  --player-highlight: #FFE83D;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #11131A;             /* bleu-encre, pas noir neutre */
+  --surface: #1A1D26;
+  --surface-2: #232734;
+  --surface-raised: #232734;
+  --border: #2B3142;
+  --border-strong: #646D85;  /* 3,2:1 sur --surface */
+  --text: #ECEEF4;
+  --text-muted: #9AA3B8;     /* 6,6:1 sur --surface */
+  --text-faint: #646D82;
+  --primary: #8EA4FF;
+  --primary-hover: #A9BAFF;
+  --primary-contrast: #0E1430;
+  --primary-soft: #1E2646;
+  --highlight: #FFE83D;
+  --highlight-contrast: #171A23;
+  --highlight-edge: #C9B400;
+  --success: #93E6A9;
+  --success-soft: #1C3324;
+  --warning: #FFC27A;
+  --warning-soft: #3A2A12;
+  --danger: #FF7A72;
+  --danger-soft: #3A1C1F;
+  --focus: #8EA4FF;
+  --dev-bg: #2A2716;
+  --dev-border: #7A6B2C;
+  --tab-1: #E57AB4; --tab-2: #6BB8E0; --tab-3: #A98BE0; --tab-4: #5AC2B3; --tab-5: #E09A83;
+  --scrim: rgb(0 0 0 / 0.6);
+  --statusbar: #11131A;
+  --shadow-card: none;       /* en sombre, la bordure suffit */
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-accent: var(--accent);
+  /* Couleurs → classes bg-bg, bg-surface, text-fg, text-fg-muted, border-border, bg-primary, bg-highlight… */
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-raised: var(--surface-raised);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--text);
+  --color-fg-muted: var(--text-muted);
+  --color-fg-faint: var(--text-faint);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-contrast: var(--primary-contrast);
+  --color-primary-soft: var(--primary-soft);
+  --color-highlight: var(--highlight);
+  --color-highlight-contrast: var(--highlight-contrast);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-focus: var(--focus);
+  --color-dev-bg: var(--dev-bg);
+  --color-dev-border: var(--dev-border);
+  --color-player-bg: var(--player-bg);
+  --color-player-surface: var(--player-surface);
+  --color-player-surface-2: var(--player-surface-2);
+  --color-player-text: var(--player-text);
+  --color-player-muted: var(--player-muted);
+  --color-player-faint: var(--player-faint);
+  --color-player-line: var(--player-line);
+  --color-player-highlight: var(--player-highlight);
+  --color-player-ok: var(--player-ok-mark);
+  --color-player-ok-text: var(--player-ok-text);
+  --color-player-danger: var(--player-danger);
+
+  /* Polices (voir §3) */
+  --font-display: var(--nf-display), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--nf-body), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--nf-mono), ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Échelle typographique (voir §3.2) */
+  --text-display-2xl: 3.25rem;  --text-display-2xl--line-height: 3.5rem;   --text-display-2xl--letter-spacing: -0.02em; --text-display-2xl--font-weight: 800;
+  --text-display-xl: 2.25rem;   --text-display-xl--line-height: 2.5rem;    --text-display-xl--letter-spacing: -0.02em;  --text-display-xl--font-weight: 800;
+  --text-display-lg: 2.5rem;    --text-display-lg--line-height: 2.75rem;   --text-display-lg--letter-spacing: -0.02em;  --text-display-lg--font-weight: 750;
+  --text-display: 1.875rem;     --text-display--line-height: 2.125rem;     --text-display--letter-spacing: -0.02em;     --text-display--font-weight: 750;
+  --text-title: 1.375rem;       --text-title--line-height: 1.75rem;        --text-title--letter-spacing: -0.01em;       --text-title--font-weight: 750;
+  --text-heading: 1.125rem;     --text-heading--line-height: 1.5rem;       --text-heading--letter-spacing: -0.01em;     --text-heading--font-weight: 650;
+  --text-body: 1rem;            --text-body--line-height: 1.5rem;
+  --text-small: 0.875rem;       --text-small--line-height: 1.25rem;
+  --text-eyebrow: 0.75rem;      --text-eyebrow--line-height: 1rem;         --text-eyebrow--letter-spacing: 0.08em;      --text-eyebrow--font-weight: 700;
+  --text-mono: 0.8125rem;       --text-mono--line-height: 1.125rem;
+  --text-hook: 1.875rem;        --text-hook--line-height: 2.125rem;        --text-hook--font-weight: 800;               /* accroche du lecteur */
+  --text-caption: 1.5rem;       --text-caption--line-height: 1.875rem;     --text-caption--font-weight: 800;            /* karaoké */
+
+  /* Rayons */
+  --radius-fiche: 6px;   /* cartes / fiches */
+  --radius-field: 8px;   /* champs */
+  --radius-btn: 10px;    /* boutons, choix du quiz, menus */
+  --radius-zone: 12px;   /* dropzone, panneau dev, bannières */
+  --radius-frame: 16px;  /* cadre 9:16 */
+  --radius-sheet: 20px;  /* bottom sheets, quiz */
+
+
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+@keyframes shimmer { from { background-position: 200% 0 } to { background-position: -200% 0 } }
+@keyframes pulse-dot { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+
+/* Styles de base dans `@layer base` : les utilitaires Tailwind (rounded-*, text-wrap, truncate…) restent prioritaires. */
+@layer base {
+  /* Focus non masqué (§11, 2.4.11) : en-tête collant (56 px + barre d'état) en haut, TabBar en bas. */
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: calc(72px + env(safe-area-inset-top));
+    scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom) + 16px);
+  }
+  @media (min-width: 1024px) { html { scroll-padding-top: 16px; scroll-padding-bottom: 16px; } }
+  body { background: var(--bg); color: var(--text); font-family: var(--font-sans); font-feature-settings: "kern"; }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  .player :focus-visible { outline-color: var(--player-focus); }
 }
+.tnum { font-variant-numeric: tabular-nums; }
+.player { color-scheme: dark; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
+
+/* Signature : le coup de Stabilo (DESIGN.md §4) */
+.stabilo {
+  position: relative; isolation: isolate;
+  color: var(--highlight-contrast);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.stabilo::before {
+  content: ""; position: absolute; z-index: -1;
+  inset: 0.08em -0.18em 0.02em -0.14em;
+  background: var(--stabilo-color, var(--highlight));
+  border-radius: 0.28em 0.5em 0.32em 0.55em / 0.55em 0.3em 0.6em 0.35em;
+  transform: rotate(-1.2deg) skewX(-6deg);
+  clip-path: inset(0 0 0 0);
+  transition: clip-path var(--stabilo-dur, 180ms) cubic-bezier(.2,.8,.2,1);
+}
+.stabilo[data-drawing="true"]::before { clip-path: inset(0 100% 0 0); }
+/* « Marque basse » pour les grands titres sur fond clair : le trait passe sous l'encre */
+.stabilo-low { color: inherit; }
+.stabilo-low::before { inset-block-start: 0.45em; }
+:root:not([data-theme="dark"]) .stabilo-low::before { mix-blend-mode: multiply; }
+/* En sombre, pas de multiply : l'encre claire serait illisible sur le jaune.
+   Le trait redevient plein et l'encre passe en foncé. */
+[data-theme="dark"] .stabilo-low { color: var(--highlight-contrast); }
+[data-theme="dark"] .stabilo-low::before { inset-block-start: 0.08em; }
+/* Variante verte (bonne réponse au quiz) */
+.stabilo-ok { --stabilo-color: var(--player-ok-mark); }
+/* Dans le lecteur : aplat plein, sans blend, tracé plus rapide */
+.player .stabilo { --stabilo-dur: 90ms; --stabilo-color: var(--player-highlight); }
+.player .stabilo.stabilo-ok { --stabilo-color: var(--player-ok-mark); }
+/* Fond de schéma très clair : contour de sécurité */
+.player .stabilo::before { box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25); }
+
+/* Fiche lignée (§4.4) : login, états vides, fiche de lancement uniquement */
+.fiche-lined {
+  --fiche-margin: #F4A9A6;
+  background-image:
+    linear-gradient(90deg, transparent 27px, var(--fiche-margin) 27px 28px, transparent 28px),
+    repeating-linear-gradient(transparent 0 27px, color-mix(in oklab, var(--border) 60%, transparent) 27px 28px);
+}
+[data-theme="dark"] .fiche-lined { --fiche-margin: #5E2A30; }
+.player .fiche-lined, .fiche-lined.fiche-paper { --fiche-margin: #F4A9A6; --border: #DCE4F1; }
+
+/* Squelettes et barre indéterminée */
+.skeleton-shimmer {
+  background: linear-gradient(90deg, var(--surface-2) 25%, color-mix(in oklab, var(--surface-2), var(--surface) 55%) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+@keyframes indeterminate { from { transform: translateX(-100%) } to { transform: translateX(340%) } }
+.progress-indeterminate { animation: indeterminate 1.2s cubic-bezier(.4,0,.2,1) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer { animation: none; }
+  .progress-indeterminate { animation: none; transform: none; width: 40% !important; }
+}
+
+/* Bande sous la barre d'état iOS (statusBarStyle black-translucent) */
+.statusbar-band { height: env(safe-area-inset-top); background: var(--statusbar); }
+
+dialog::backdrop { background: var(--scrim); }

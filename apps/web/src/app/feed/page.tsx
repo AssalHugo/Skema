@@ -12,7 +12,7 @@ const Uuid = z.uuid();
 /** Feed vertical de révision : `/feed`, `/feed?course=<id>`, `/feed?chapter=<id>`. */
 export default function FeedPage({ searchParams }: PageProps<"/feed">) {
   return (
-    <Suspense fallback={<div className="h-[100dvh] bg-background" />}>
+    <Suspense fallback={<div aria-hidden className="player h-dvh bg-player-bg" />}>
       <FeedSection searchParams={searchParams} />
     </Suspense>
   );

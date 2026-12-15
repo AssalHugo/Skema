@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
-import { PwaProvider } from "./pwa-provider";
+import { body, display, mono } from "./fonts";
+import { Providers } from "./providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,17 +13,34 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0a0a0a",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F3F5F9" },
+    { media: "(prefers-color-scheme: dark)", color: "#11131A" },
+  ],
   viewportFit: "cover",
   width: "device-width",
   initialScale: 1,
 };
 
+/**
+ * Thème résolu avant le premier rendu (pas de flash) : préférence locale
+ * « system | light | dark », sans cookie pour rester compatible avec cacheComponents.
+ */
+const THEME_SCRIPT = `(function(){try{var p=localStorage.getItem("skema-theme")||"system";var d=p==="dark"||(p==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";}catch(e){document.documentElement.dataset.theme="light"}})()`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="fr" className="h-full antialiased">
-      <body className="flex min-h-full flex-col">
-        <PwaProvider>{children}</PwaProvider>
+    <html
+      lang="fr"
+      data-theme="light"
+      suppressHydrationWarning
+      className={`${display.variable} ${body.variable} ${mono.variable} h-full antialiased`}
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body className="flex min-h-dvh flex-col">
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

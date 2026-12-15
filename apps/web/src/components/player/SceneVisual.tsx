@@ -46,7 +46,7 @@ export function SceneVisual({
     return (
       <div className="relative flex h-full w-full items-center justify-center [container-type:size]">
         <div
-          className="relative overflow-hidden rounded-3xl ring-1 ring-white/10"
+          className="relative overflow-hidden rounded-3xl ring-1 ring-player-line"
           style={{
             aspectRatio: String(ratio),
             width: `min(100cqw, calc(100cqh * ${ratio}))`,
@@ -70,10 +70,11 @@ export function SceneVisual({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ delay: 0.15, type: "spring", stiffness: 420, damping: 26 }}
-                className="pointer-events-none absolute left-3 top-3 rounded-full bg-zinc-950/85 px-3 py-1 text-xs font-bold shadow-lg ring-1 ring-white/10 backdrop-blur"
+                className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-player-bg/85 px-3 py-1 text-xs font-bold shadow-lg ring-1 ring-player-line backdrop-blur"
                 style={{ color: palette.accent }}
               >
-                ● {scene.calloutLabel}
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+                {scene.calloutLabel}
               </motion.span>
             )}
           </AnimatePresence>
@@ -87,7 +88,7 @@ export function SceneVisual({
     return (
       <div className="relative flex h-full w-full items-center justify-center [container-type:size]">
         <div
-          className="relative overflow-hidden rounded-3xl bg-white shadow-[0_20px_60px_-20px_rgba(52,211,153,.35)] ring-1 ring-white/10"
+          className="relative overflow-hidden rounded-3xl bg-white shadow-[0_20px_60px_-20px_rgb(0_0_0/0.6)] ring-1 ring-player-line"
           style={{ aspectRatio: String(ratio), width: `min(100cqw, calc(100cqh * ${ratio}))` }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element -- WebP déjà optimisé sur R2 */}
@@ -116,9 +117,10 @@ export function SceneVisual({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ delay: 0.25, type: "spring", stiffness: 420, damping: 26 }}
-                className="absolute left-3 top-3 rounded-full bg-zinc-950/90 px-3 py-1 text-sm font-bold text-accent shadow-lg"
+                className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-player-bg/90 px-3 py-1 text-sm font-bold text-player-text shadow-lg ring-1 ring-player-line"
               >
-                ● {scene.calloutLabel}
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+                {scene.calloutLabel}
               </motion.span>
             )}
           </AnimatePresence>
@@ -131,7 +133,7 @@ export function SceneVisual({
     const c = scene.comparison;
     const columns: [string, string[], string][] = [
       [c.leftTitle, c.leftItems, "text-sky-300 border-sky-300/30 bg-sky-300/5"],
-      [c.rightTitle, c.rightItems, "text-accent border-accent/30 bg-accent/5"],
+      [c.rightTitle, c.rightItems, "text-violet-300 border-violet-300/30 bg-violet-300/5"],
     ];
     const total = c.leftItems.length + c.rightItems.length;
     // Les lignes apparaissent au fil de la scène (sur ses 70 premiers pourcents).
@@ -140,8 +142,8 @@ export function SceneVisual({
       <div className="grid h-full w-full grid-cols-2 content-center gap-3">
         {columns.map(([title, items, tone], col) => (
           <div key={col} className={`flex flex-col gap-2 rounded-3xl border p-4 ${tone}`}>
-            <p className="text-base font-black uppercase tracking-wide">{title}</p>
-            <ul className="flex flex-col gap-2 text-[0.9rem] leading-snug text-white">
+            <p className="font-display text-base font-extrabold uppercase tracking-wide">{title}</p>
+            <ul className="flex flex-col gap-2 text-[0.9rem] leading-snug text-player-text">
               {items.map((it, k) => {
                 const visible = comparisonItemOrder(col as 0 | 1, k, c.leftItems.length, c.rightItems.length) < Math.max(1, shown);
                 return (
@@ -150,7 +152,7 @@ export function SceneVisual({
                     initial={false}
                     animate={{ opacity: visible ? 1 : 0, x: visible ? 0 : col === 0 ? -12 : 12 }}
                     transition={{ duration: 0.3 }}
-                    className="rounded-xl bg-white/5 px-2 py-1.5"
+                    className="rounded-xl bg-white/4 px-2 py-1.5"
                   >
                     {it}
                   </motion.li>
@@ -167,7 +169,7 @@ export function SceneVisual({
   return (
     <div className="flex h-full w-full items-center justify-center">
       <p
-        className="text-balance text-center font-black leading-[1.15] tracking-tight"
+        className="text-balance text-center font-display font-extrabold leading-[1.15] tracking-tight text-player-text"
         style={{ fontSize: text.length <= 10 ? "3.4rem" : text.length <= 20 ? "2.5rem" : "1.9rem" }}
       >
         {kineticWords(text).map((word, i) => (
@@ -176,7 +178,7 @@ export function SceneVisual({
             initial={{ opacity: 0, y: 24, rotate: -4 }}
             animate={{ opacity: 1, y: 0, rotate: 0 }}
             transition={{ delay: 0.08 * i, type: "spring", stiffness: 300, damping: 18 }}
-            className="mx-[0.12em] inline-block bg-gradient-to-br from-white to-accent bg-clip-text pb-[0.08em] text-transparent"
+            className="mx-[0.12em] inline-block pb-[0.08em]"
           >
             {word}
           </motion.span>
