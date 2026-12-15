@@ -24,6 +24,10 @@ export const DIAGRAM_ICONS = [
   "radiation",
   "energy",
   "shield",
+  "pill",
+  "flask",
+  "bell_curve",
+  "lung",
 ] as const satisfies readonly DiagramIcon[];
 
 export type IconPrimitive =
@@ -127,5 +131,28 @@ export const ICON_GLYPHS: Record<DiagramIcon, readonly IconPrimitive[]> = {
   shield: [
     { kind: "path", d: "M14 3.5 L23 7 V13.5 C23 19 19 22.8 14 24.5 C9 22.8 5 19 5 13.5 V7 Z", fill: true, opacity: 0.22 },
     { kind: "path", d: "M14 3.5 L23 7 V13.5 C23 19 19 22.8 14 24.5 C9 22.8 5 19 5 13.5 V7 Z", sw: 1.5 },
+  ],
+  pill: [
+    { kind: "path", d: "M8 20 C6 18 6 15 8 13 L11.5 9.5 L18.5 16.5 L15 20 C13 22 10 22 8 20 Z", fill: true, opacity: 0.3 },
+    { kind: "path", d: "M8 20 C6 18 6 15 8 13 L13 8 C15 6 18 6 20 8 C22 10 22 13 20 15 L15 20 C13 22 10 22 8 20 Z", sw: 1.4 },
+    { kind: "line", x1: 11.5, y1: 9.5, x2: 18.5, y2: 16.5, sw: 1.3 },
+  ],
+  flask: [
+    { kind: "path", d: "M7.5 18 L5.5 22 C4.9 23.2 5.7 24.5 7 24.5 H21 C22.3 24.5 23.1 23.2 22.5 22 L20.5 18 Z", fill: true, opacity: 0.28 },
+    { kind: "path", d: "M11 4 H17 M12 4 V10 L5.5 22 C4.9 23.2 5.7 24.5 7 24.5 H21 C22.3 24.5 23.1 23.2 22.5 22 L16 10 V4", sw: 1.4 },
+    { kind: "line", x1: 7.5, y1: 18, x2: 20.5, y2: 18, sw: 1.2, opacity: 0.7 },
+  ],
+  bell_curve: [
+    { kind: "path", d: "M3 22 C7 22 9 7 14 7 C19 7 21 22 25 22 Z", fill: true, opacity: 0.22 },
+    { kind: "path", d: "M3 22 C7 22 9 7 14 7 C19 7 21 22 25 22", sw: 1.6 },
+    { kind: "line", x1: 3, y1: 22, x2: 25, y2: 22, sw: 1.2, opacity: 0.55 },
+    { kind: "line", x1: 14, y1: 6, x2: 14, y2: 22, dash: "2 2", sw: 1.1, opacity: 0.6 },
+  ],
+  lung: [
+    { kind: "path", d: "M14 4 V11 M14 11 L10 14 M14 11 L18 14", sw: 1.5 },
+    { kind: "path", d: "M11.5 10 C8 10 5 13 5 18 C5 21.5 7 23.5 9.5 23.5 C11 23.5 12 22 12 20 V11.5 C12 10.5 11.8 10 11.5 10 Z", fill: true, opacity: 0.25 },
+    { kind: "path", d: "M11.5 10 C8 10 5 13 5 18 C5 21.5 7 23.5 9.5 23.5 C11 23.5 12 22 12 20 V11.5 C12 10.5 11.8 10 11.5 10 Z", sw: 1.4 },
+    { kind: "path", d: "M16.5 10 C20 10 23 13 23 18 C23 21.5 21 23.5 18.5 23.5 C17 23.5 16 22 16 20 V11.5 C16 10.5 16.2 10 16.5 10 Z", fill: true, opacity: 0.25 },
+    { kind: "path", d: "M16.5 10 C20 10 23 13 23 18 C23 21.5 21 23.5 18.5 23.5 C17 23.5 16 22 16 20 V11.5 C16 10.5 16.2 10 16.5 10 Z", sw: 1.4 },
   ],
 };

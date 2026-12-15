@@ -69,7 +69,11 @@ export type DiagramIcon =
   | "wave"
   | "radiation"
   | "energy"
-  | "shield";
+  | "shield"
+  | "pill"
+  | "flask"
+  | "bell_curve"
+  | "lung";
 
 export interface DiagramCompartment {
   id: string;
