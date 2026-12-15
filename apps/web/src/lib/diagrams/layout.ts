@@ -13,10 +13,20 @@
  */
 import "server-only";
 import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk.bundled.js";
-import type { CompartmentLayout, DiagramLayout, DiagramSpec, EdgeLayout, LayoutBox } from "@/lib/storyboard/types";
+import type {
+  CompartmentLayout,
+  DiagramLayout,
+  DiagramSpec,
+  EdgeLayout,
+  LayoutBox,
+  ScaleAxisLayout,
+} from "@/lib/storyboard/types";
 import {
   CYCLE_MEDALLION_R,
+  FORMULA_FONT,
+  FORMULA_HEIGHT,
   LEGEND_HEIGHT,
+  SCALE_BAR_HEIGHT,
   TITLE_FONT,
   TITLE_HEIGHT,
   edgeKey,
@@ -39,7 +49,11 @@ const getElk = () => (elk ??= new ELK());
 
 export async function layoutDiagram(spec: DiagramSpec): Promise<DiagramLayout> {
   let raw: RawLayout;
-  if (spec.template === "cycle") {
+  if (spec.template === "equation") {
+    raw = layoutEquation(spec);
+  } else if (spec.template === "scale") {
+    raw = layoutScale(spec);
+  } else if (spec.template === "cycle") {
     raw = layoutCycle(spec);
   } else if (spec.template === "compartments" && spec.compartments?.length) {
     raw = await layoutCompartments(spec);
@@ -57,6 +71,8 @@ interface RawLayout {
   nodes: Record<string, LayoutBox>;
   edges: Record<string, EdgeLayout>;
   compartments?: Record<string, CompartmentLayout>;
+  formula?: LayoutBox;
+  scaleAxis?: ScaleAxisLayout;
   center?: { cx: number; cy: number; r: number };
 }
 
@@ -585,6 +601,141 @@ function layoutCycle(spec: DiagramSpec): RawLayout {
 }
 
 // ---------------------------------------------------------------------------
+// equation : bandeau formule clé + grille équilibrée des termes annotés
+// ---------------------------------------------------------------------------
+
+function layoutEquation(spec: DiagramSpec): RawLayout {
+  const gapX = 16;
+  const gapY = 20;
+  const formulaGap = 28;
+  const nCount = spec.nodes.length;
+  const cols = nCount <= 3 ? nCount : nCount === 4 ? 2 : nCount <= 9 ? 3 : 4;
+  const sizes = spec.nodes.map((n) => nodeSize(n));
+
+  const rows: { idx: number; w: number; h: number }[][] = [];
+  for (let i = 0; i < nCount; i += cols) {
+    const chunk = spec.nodes.slice(i, i + cols).map((_, k) => ({
+      idx: i + k,
+      w: sizes[i + k].w,
+      h: sizes[i + k].h,
+    }));
+    rows.push(chunk);
+  }
+
+  const rowWidths = rows.map((r) => r.reduce((s, item) => s + item.w, 0) + Math.max(0, r.length - 1) * gapX);
+  const maxRowW = Math.max(0, ...rowWidths);
+  const formulaText = spec.formula ?? spec.title ?? spec.nodes.map((n) => n.label).join(" ");
+  const formulaTextW = estimateTextWidth(formulaText, FORMULA_FONT, { bold: true });
+  const formulaW = Math.max(220, formulaTextW + 52, Math.round(maxRowW * 0.88));
+
+  const formula: LayoutBox = {
+    x: -formulaW / 2,
+    y: 0,
+    w: formulaW,
+    h: FORMULA_HEIGHT,
+  };
+
+  const nodes: RawLayout["nodes"] = {};
+  let curY = FORMULA_HEIGHT + formulaGap;
+  rows.forEach((row, rIdx) => {
+    const rw = rowWidths[rIdx];
+    const rowH = Math.max(...row.map((item) => item.h));
+    let curX = -rw / 2;
+    for (const item of row) {
+      const node = spec.nodes[item.idx];
+      nodes[node.id] = { x: curX, y: curY + (rowH - item.h) / 2, w: item.w, h: item.h };
+      curX += item.w + gapX;
+    }
+    curY += rowH + gapY;
+  });
+
+  const edges: RawLayout["edges"] = {};
+  const placed: LayoutBox[] = [];
+  for (const e of spec.edges) {
+    const fromBox = nodes[e.from];
+    const toBox = nodes[e.to];
+    if (!fromBox || !toBox) continue;
+    const c0 = center(fromBox);
+    const c1 = center(toBox);
+    const points = [clipToBox(c1, c0, fromBox, 4), clipToBox(c0, c1, toBox, 4)];
+    const labelSize = e.label ? edgeLabelSize(e.label) : null;
+    const label = labelSize
+      ? placeLabel(
+          labelSize,
+          [0.5, 0.35, 0.65].map(
+            (f) => [points[0][0] + (points[1][0] - points[0][0]) * f, points[0][1] + (points[1][1] - points[0][1]) * f] as [number, number],
+          ),
+          nodes,
+          placed,
+        )
+      : undefined;
+    edges[edgeKey(e.from, e.to)] = { points, ...(label ? { label } : {}) };
+  }
+
+  return { nodes, edges, formula };
+}
+
+// ---------------------------------------------------------------------------
+// scale : axe gradué vertical + barres proportionnelles
+// ---------------------------------------------------------------------------
+
+function layoutScale(spec: DiagramSpec): RawLayout {
+  const axisX = 14;
+  const nodeX = 48;
+  const gapY = 18;
+  const rawSizes = spec.nodes.map((n) => nodeSize(n));
+  const cardW = Math.max(210, ...rawSizes.map((s) => s.w));
+
+  const nodes: RawLayout["nodes"] = {};
+  const ticks: ScaleAxisLayout["ticks"] = [];
+  let curY = 0;
+
+  spec.nodes.forEach((n, i) => {
+    const h = rawSizes[i].h + SCALE_BAR_HEIGHT + 4;
+    const box: LayoutBox = { x: nodeX, y: curY, w: cardW, h };
+    nodes[n.id] = box;
+    const ratio =
+      typeof n.scaleValue === "number" && Number.isFinite(n.scaleValue)
+        ? Math.min(1, Math.max(0.06, n.scaleValue / 100))
+        : (i + 1) / spec.nodes.length;
+    ticks.push({ nodeId: n.id, y: box.y + box.h / 2, ratio });
+    curY += h + gapY;
+  });
+
+  const scaleAxis: ScaleAxisLayout = {
+    x: axisX,
+    y1: ticks[0]?.y ?? 0,
+    y2: ticks.at(-1)?.y ?? 0,
+    ticks,
+  };
+
+  const edges: RawLayout["edges"] = {};
+  const placed: LayoutBox[] = [];
+  for (const e of spec.edges) {
+    const fromBox = nodes[e.from];
+    const toBox = nodes[e.to];
+    if (!fromBox || !toBox) continue;
+    const c0 = center(fromBox);
+    const c1 = center(toBox);
+    const points = [clipToBox(c1, c0, fromBox, 4), clipToBox(c0, c1, toBox, 4)];
+    const labelSize = e.label ? edgeLabelSize(e.label) : null;
+    const label = labelSize
+      ? placeLabel(
+          labelSize,
+          [0.5, 0.35, 0.65].map(
+            (f) => [points[0][0] + (points[1][0] - points[0][0]) * f, points[0][1] + (points[1][1] - points[0][1]) * f] as [number, number],
+          ),
+          nodes,
+          placed,
+        )
+      : undefined;
+    edges[edgeKey(e.from, e.to)] = { points, ...(label ? { label } : {}) };
+  }
+
+  return { nodes, edges, scaleAxis };
+}
+
+// ---------------------------------------------------------------------------
 // Géométrie
 // ---------------------------------------------------------------------------
 
@@ -633,9 +784,18 @@ function finalize(spec: DiagramSpec, raw: RawLayout): DiagramLayout {
     ...Object.values(raw.nodes),
     ...Object.values(raw.edges).flatMap((e) => (e.label ? [e.label] : [])),
     ...Object.values(raw.compartments ?? {}),
+    ...(raw.formula ? [raw.formula] : []),
   ];
-  const xs = [...boxes.flatMap((b) => [b.x, b.x + b.w]), ...Object.values(raw.edges).flatMap((e) => e.points.map((p) => p[0]))];
-  const ys = [...boxes.flatMap((b) => [b.y, b.y + b.h]), ...Object.values(raw.edges).flatMap((e) => e.points.map((p) => p[1]))];
+  const xs = [
+    ...boxes.flatMap((b) => [b.x, b.x + b.w]),
+    ...Object.values(raw.edges).flatMap((e) => e.points.map((p) => p[0])),
+    ...(raw.scaleAxis ? [raw.scaleAxis.x - 8] : []),
+  ];
+  const ys = [
+    ...boxes.flatMap((b) => [b.y, b.y + b.h]),
+    ...Object.values(raw.edges).flatMap((e) => e.points.map((p) => p[1])),
+    ...(raw.scaleAxis ? [raw.scaleAxis.y1, raw.scaleAxis.y2] : []),
+  ];
   const minX = Math.min(...xs);
   const minY = Math.min(...ys);
   let contentW = Math.max(...xs) - minX;
@@ -688,6 +848,17 @@ function finalize(spec: DiagramSpec, raw: RawLayout): DiagramLayout {
         }
       : {}),
     ...(spec.title ? { title: { x: LAYOUT_PADDING, y: LAYOUT_PADDING, w: r(contentW), h: TITLE_HEIGHT } } : {}),
+    ...(raw.formula ? { formula: move(raw.formula) } : {}),
+    ...(raw.scaleAxis
+      ? {
+          scaleAxis: {
+            x: r(raw.scaleAxis.x + dx),
+            y1: r(raw.scaleAxis.y1 + dy),
+            y2: r(raw.scaleAxis.y2 + dy),
+            ticks: raw.scaleAxis.ticks.map((t) => ({ nodeId: t.nodeId, y: r(t.y + dy), ratio: t.ratio })),
+          },
+        }
+      : {}),
     ...(raw.center ? { center: { cx: r(raw.center.cx + dx), cy: r(raw.center.cy + dy), r: r(raw.center.r) } } : {}),
     ...(hasLegend
       ? {

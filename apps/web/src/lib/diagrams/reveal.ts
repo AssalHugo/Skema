@@ -141,6 +141,19 @@ export function computeReveal(
       const hit = searchInScenes(focusScenes.length ? focusScenes : scenes, flat, tokens, wordTimings, [kw]);
       if (hit !== null) return hit;
     }
+
+    if (n.sublabel) {
+      const subHit = searchInScenes(scenes, flat, tokens, wordTimings, labelTokens(n.sublabel));
+      if (subHit !== null) return subHit;
+      const subDistinctive = labelTokens(n.sublabel)
+        .filter((t) => t.length >= 5 && !STOPWORDS.has(t))
+        .sort((a, b) => b.length - a.length);
+      for (const kw of subDistinctive) {
+        const focusScenes = scenes.filter((s) => s.focusNodeId === n.id);
+        const hit = searchInScenes(focusScenes.length ? focusScenes : scenes, flat, tokens, wordTimings, [kw]);
+        if (hit !== null) return hit;
+      }
+    }
     return null;
   });
 

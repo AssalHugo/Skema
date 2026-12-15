@@ -36,7 +36,14 @@ export type VisualType = "diagram" | "generated_diagram" | "kinetic_text" | "com
 // mise en page (elkjs) et les instants d'apparition, le lecteur un SVG pur.
 // ---------------------------------------------------------------------------
 
-export type DiagramTemplate = "pathway" | "cycle" | "stages" | "compartments" | "hierarchy";
+export type DiagramTemplate =
+  | "pathway"
+  | "cycle"
+  | "stages"
+  | "compartments"
+  | "hierarchy"
+  | "equation"
+  | "scale";
 
 export type DiagramTheme = "emerald" | "ocean" | "violet" | "amber" | "rose" | "slate";
 
@@ -57,7 +64,16 @@ export type DiagramIcon =
   | "metaphase"
   | "anaphase"
   | "telophase"
-  | "cytokinesis";
+  | "cytokinesis"
+  | "atom"
+  | "wave"
+  | "radiation"
+  | "energy"
+  | "shield"
+  | "pill"
+  | "flask"
+  | "bell_curve"
+  | "lung";
 
 export interface DiagramCompartment {
   id: string;
@@ -79,6 +95,8 @@ export interface DiagramNode {
   icon?: DiagramIcon;
   /** Compartiment parent (gabarit `compartments`). */
   compartmentId?: string;
+  /** Position/amplitude normalisée 0..100 (gabarit `scale`). */
+  scaleValue?: number;
 }
 
 export interface DiagramEdge {
@@ -94,6 +112,8 @@ export interface DiagramSpec {
   /** Palette thématique adaptée à la discipline (résolue automatiquement si absente). */
   theme?: DiagramTheme;
   title?: string;
+  /** Formule ou équation clé (gabarit `equation`, ex. « Ec = ΔE - El »). */
+  formula?: string;
   /** Courts éléments de bilan (ex. médaillon central d'un `cycle` : « 2 CO₂ », « 3 NADH »). */
   summary?: string[];
   /** Conteneurs imbriqués pour le gabarit `compartments`. */
@@ -129,6 +149,20 @@ export interface CompartmentLayout extends LayoutBox {
   depth: number;
 }
 
+export interface ScaleTickLayout {
+  nodeId: string;
+  y: number;
+  /** Ratio normalisé dans ]0, 1] pour la barre proportionnelle. */
+  ratio: number;
+}
+
+export interface ScaleAxisLayout {
+  x: number;
+  y1: number;
+  y2: number;
+  ticks: ScaleTickLayout[];
+}
+
 /** Calculé côté serveur par elkjs, dans le repère du viewBox. */
 export interface DiagramLayout {
   width: number;
@@ -140,6 +174,10 @@ export interface DiagramLayout {
   compartments?: Record<string, CompartmentLayout>;
   /** Bandeau du titre éventuel (en haut du schéma). */
   title?: LayoutBox;
+  /** Bandeau de formule clé (`equation`). */
+  formula?: LayoutBox;
+  /** Axe gradué et repères proportionnels (`scale`). */
+  scaleAxis?: ScaleAxisLayout;
   /** Anneau de guidage et médaillon central éventuel (`cycle`). */
   center?: { cx: number; cy: number; r: number };
   /** Bandeau de légende réservé en bas quand ≥ 2 groupes existent. */

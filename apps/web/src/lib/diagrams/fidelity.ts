@@ -51,6 +51,7 @@ export interface FidelityVerdict {
 /** Éléments du schéma autres que nœuds et liens, vérifiés eux aussi : bilans et compartiments. */
 export function fidelityElements(spec: DiagramSpec): { key: string; text: string }[] {
   return [
+    ...(spec.formula ? [{ key: "formula", text: `formule « ${spec.formula} »` }] : []),
     ...(spec.summary ?? []).map((s, i) => ({ key: `summary:${i}`, text: `bilan « ${s} »` })),
     ...(spec.compartments ?? []).map((c) => ({ key: `compartment:${c.id}`, text: `compartiment « ${c.label} »` })),
   ];
