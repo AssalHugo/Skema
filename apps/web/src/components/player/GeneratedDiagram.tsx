@@ -3,6 +3,7 @@ import { ICON_GLYPHS, type IconPrimitive } from "@/lib/diagrams/icons";
 import {
   CYCLE_MEDALLION_R,
   EDGE_FONT,
+  FORMULA_FONT,
   NODE_BADGE_FONT,
   NODE_BADGE_HEIGHT,
   NODE_FONT,
@@ -11,13 +12,14 @@ import {
   NODE_PAD_X,
   NODE_SUB_FONT,
   NODE_SUB_HEIGHT,
+  SCALE_BAR_HEIGHT,
   TITLE_FONT,
   edgeKey,
   wrapLabel,
 } from "@/lib/diagrams/text";
 import { THEME_PALETTES, resolveNodeColors } from "@/lib/diagrams/themes";
 import { type CameraFrame, cameraViewBox, revealProgress } from "@/lib/player/timeline";
-import type { DiagramIcon, EdgeLayout, GeneratedDiagram as Diagram } from "@/lib/storyboard/types";
+import type { DiagramIcon, DiagramSpec, EdgeLayout, GeneratedDiagram as Diagram } from "@/lib/storyboard/types";
 
 /** Rétrocompatibilité des exports utilisés par les tests ou anciens appelants. */
 export const GROUP_COLORS = THEME_PALETTES.emerald.groups;
@@ -163,6 +165,35 @@ function renderNodeGlyph(icon: DiagramIcon, x: number, y: number, color: string)
 
 const ENERGY_LABEL = /(\bATP\b|\bGTP\b|\bNADH\b|\bNADPH\b|\bFADH|CO₂|\+\s*\d*\s*P\b|H⁺)/i;
 
+/** Découpe une formule en segments pour illuminer chaque terme lié à un nœud. */
+function tokenizeFormula(formula: string, nodes: DiagramSpec["nodes"]): { text: string; nodeId?: string }[] {
+  const candidates = nodes
+    .map((n) => ({ id: n.id, label: n.label.trim() }))
+    .filter((c) => c.label.length > 0)
+    .sort((a, b) => b.label.length - a.label.length);
+  if (!candidates.length) return [{ text: formula }];
+
+  const out: { text: string; nodeId?: string }[] = [];
+  let i = 0;
+  let plain = "";
+  while (i < formula.length) {
+    const match = candidates.find((c) => formula.startsWith(c.label, i));
+    if (match) {
+      if (plain) {
+        out.push({ text: plain });
+        plain = "";
+      }
+      out.push({ text: match.label, nodeId: match.id });
+      i += match.label.length;
+    } else {
+      plain += formula[i];
+      i++;
+    }
+  }
+  if (plain) out.push({ text: plain });
+  return out;
+}
+
 /**
  * Schéma 2D généré, fonction PURE de `(diagram, frame, tMs)` : synchrone, sans
  * état ni animation déclarative, sans elkjs (mise en page déjà calculée côté
@@ -293,6 +324,124 @@ export function GeneratedDiagram({
             strokeLinecap="round"
             opacity={0.85}
           />
+        </g>
+      )}
+
+      {/* Bandeau formule clé (`equation`) + tiges vers les termes */}
+      {layout.formula && (spec.formula || spec.title) && (
+        <g>
+          {spec.nodes.map((n) => {
+            const box = layout.nodes[n.id];
+            if (!box) return null;
+            const p = revealProgress(reveal.nodes[n.id], tMs);
+            const col = byNode[n.id]?.color ?? palette.accent;
+            const focused = n.id === focusNodeId;
+            const x1 = r2(box.x + box.w / 2);
+            const y1 = r2(layout.formula!.y + layout.formula!.h);
+            const y2 = r2(box.y);
+            return (
+              <line
+                key={`eq-stem-${n.id}`}
+                x1={x1}
+                y1={y1}
+                x2={x1}
+                y2={y2}
+                stroke={p > 0 ? col : "rgba(255,255,255,0.12)"}
+                strokeOpacity={p > 0 ? (focused ? 0.9 : 0.45 * p) : 1}
+                strokeWidth={focused ? 2 : 1.4}
+                strokeDasharray={p > 0 ? undefined : "4 4"}
+              />
+            );
+          })}
+          <rect
+            x={layout.formula.x}
+            y={layout.formula.y}
+            width={layout.formula.w}
+            height={layout.formula.h}
+            rx={14}
+            fill={palette.cardBase}
+            stroke={palette.accent}
+            strokeOpacity={0.55}
+            strokeWidth={1.8}
+            filter={`url(#${shadowId})`}
+          />
+          <text
+            x={r2(layout.formula.x + layout.formula.w / 2)}
+            y={r2(layout.formula.y + layout.formula.h / 2)}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={FORMULA_FONT}
+            fontWeight={800}
+            letterSpacing="0.02em"
+          >
+            {tokenizeFormula(spec.formula ?? spec.title ?? "", spec.nodes).map((tok, idx) => {
+              if (!tok.nodeId) {
+                return (
+                  <tspan key={idx} fill="rgba(226,232,240,0.85)">
+                    {tok.text}
+                  </tspan>
+                );
+              }
+              const p = revealProgress(reveal.nodes[tok.nodeId], tMs);
+              const col = byNode[tok.nodeId]?.color ?? palette.accent;
+              const focused = tok.nodeId === focusNodeId;
+              return (
+                <tspan
+                  key={idx}
+                  fill={p > 0 ? col : "rgba(226,232,240,0.42)"}
+                  fontWeight={focused ? 900 : 800}
+                  opacity={hasFocus && !focused ? 0.55 : 1}
+                >
+                  {tok.text}
+                </tspan>
+              );
+            })}
+          </text>
+        </g>
+      )}
+
+      {/* Axe gradué vertical (`scale`) */}
+      {layout.scaleAxis && (
+        <g>
+          <line
+            x1={layout.scaleAxis.x}
+            y1={Math.max(0, layout.scaleAxis.y1 - 16)}
+            x2={layout.scaleAxis.x}
+            y2={layout.scaleAxis.y2 + 16}
+            stroke="rgba(226,232,240,0.28)"
+            strokeWidth={2}
+            strokeLinecap="round"
+          />
+          {layout.scaleAxis.ticks.map((tick) => {
+            const box = layout.nodes[tick.nodeId];
+            if (!box) return null;
+            const p = revealProgress(reveal.nodes[tick.nodeId], tMs);
+            const col = byNode[tick.nodeId]?.color ?? palette.accent;
+            const focused = tick.nodeId === focusNodeId;
+            return (
+              <g key={`tick-${tick.nodeId}`}>
+                <line
+                  x1={layout.scaleAxis!.x}
+                  y1={tick.y}
+                  x2={box.x}
+                  y2={tick.y}
+                  stroke={p > 0 ? col : "rgba(255,255,255,0.14)"}
+                  strokeOpacity={p > 0 ? (focused ? 0.95 : 0.6 * p) : 1}
+                  strokeWidth={focused ? 2.2 : 1.5}
+                  strokeDasharray={p > 0 ? undefined : "3 3"}
+                />
+                <circle
+                  cx={layout.scaleAxis!.x}
+                  cy={tick.y}
+                  r={focused ? 5.5 : 4.2}
+                  fill={p > 0 ? col : palette.cardBase}
+                  stroke={col}
+                  strokeWidth={1.6}
+                  opacity={p > 0 ? 1 : 0.45}
+                />
+              </g>
+            );
+          })}
         </g>
       )}
 
@@ -550,12 +699,13 @@ export function GeneratedDiagram({
         const scale = 0.87 + 0.13 * spring;
         const dy = (1 - spring) * 5;
 
+        const scaleTick = layout.scaleAxis?.ticks.find((t) => t.nodeId === n.id);
         const lines = wrapLabel(n.label);
         const contentH =
           lines.length * NODE_LINE_HEIGHT +
           (n.sublabel ? NODE_SUB_HEIGHT + 2 : 0) +
           (n.badge ? NODE_BADGE_HEIGHT + 2 : 0);
-        const textTop = cy - contentH / 2;
+        const textTop = cy - (scaleTick ? SCALE_BAR_HEIGHT / 2 : 0) - contentH / 2;
         const hasIcon = Boolean(n.icon && ICON_GLYPHS[n.icon]);
         const textX = hasIcon ? box.x + NODE_PAD_X + NODE_ICON_SLOT : cx;
         const textAnchor = hasIcon ? "start" : "middle";
@@ -685,6 +835,28 @@ export function GeneratedDiagram({
                   >
                     {n.badge}
                   </text>
+                )}
+                {/* Barre proportionnelle (`scale`) */}
+                {scaleTick && (
+                  <g>
+                    <rect
+                      x={r2(box.x + NODE_PAD_X)}
+                      y={r2(box.y + box.h - SCALE_BAR_HEIGHT - 4)}
+                      width={Math.max(12, r2(box.w - 2 * NODE_PAD_X))}
+                      height={6}
+                      rx={3}
+                      fill="rgba(255,255,255,0.08)"
+                    />
+                    <rect
+                      x={r2(box.x + NODE_PAD_X)}
+                      y={r2(box.y + box.h - SCALE_BAR_HEIGHT - 4)}
+                      width={Math.max(4, r2((box.w - 2 * NODE_PAD_X) * scaleTick.ratio * p))}
+                      height={6}
+                      rx={3}
+                      fill={color}
+                      opacity={0.92}
+                    />
+                  </g>
                 )}
               </g>
             )}

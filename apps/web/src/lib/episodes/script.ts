@@ -55,7 +55,7 @@ const Scene = z.object({
   highlightText: z
     .string()
     .nullable()
-    .describe("Mot-clé ou formule affiché en grand (kinetic_text), écriture exacte sans crochets, ou null"),
+    .describe("Mot-clé, valeur ou formule courte (2 à 5 mots, 40 caractères max) affiché en grand (kinetic_text), écriture exacte sans crochets, ou null"),
   comparison: z
     .object({
       leftTitle: z.string(),
@@ -198,19 +198,21 @@ Visuels de chaque scène :
 - diagram : diagramRef = une référence de la liste ; camera pointe la zone du schéma commentée à ce moment (focusX/focusY en % depuis le coin haut gauche, fromScale 1 à 1,3, toScale 1 à 2,5) ; calloutLabel nomme l'élément montré ;
 - generated_diagram : schéma 2D construit à partir de la STRUCTURE que tu décris dans generatedDiagrams (voir ci-dessous) ; generatedDiagramRef = sa référence (G1, G2) ; focusNodeId = l'id du nœud commenté à ce moment, ou null pour la vue d'ensemble ;
 - illustration : illustration 2D stylisée générée par IA pour une scène conceptuelle, d'accroche ou d'analogie sans schéma du cours ; illustrationPrompt = description en anglais (1 à 2 phrases, style vectoriel éditorial moderne sur fond sombre, STRICTEMENT sans texte, lettre, chiffre ni légende dans l'image) ; camera = léger zoom/pan (fromScale 1 à 1,15, toScale 1,15 à 1,4) ; renseigner aussi highlightText en repli (40 car. max) ;
-- kinetic_text : highlightText = le mot-clé, la valeur ou la formule à retenir (40 caractères max) ;
+- kinetic_text : highlightText = expression courte, mot-clé, valeur chiffrée ou formule à retenir (2 à 5 mots, 40 caractères max, sans phrase complète) ;
 - comparison_card : comparison avec 2 colonnes de 2 à 4 éléments courts (ex. procaryote / eucaryote) ;
-- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie), sinon une illustration (max 1 à 2 par capsule, pour accroche ou analogie visuelle forte), sinon kinetic_text ou comparison_card ;
+- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie, équation/formule, échelle/ordre de grandeur), sinon une illustration (max 1 à 2 par capsule, pour accroche ou analogie visuelle forte), sinon kinetic_text ou comparison_card ;
 - utiliser au moins un schéma du cours s'il y en a ; mettre null dans les champs qui ne concernent pas le visuel choisi.
 
 Schémas générés (generatedDiagrams, ${MAX_GENERATED_DIAGRAMS} au plus, [] si inutile) — tu décris une structure, le dessin est automatique :
 - à réserver aux concepts qui ont une structure claire ET qu'aucun schéma du cours n'illustre ;
-- template : pathway (flux/cascade : glycolyse, signalisation MAPK, transcription → traduction), cycle (boucle fermée : Krebs, cycle cellulaire ; nœuds dans l'ordre du cycle), stages (étapes numérotées : phases de la mitose, développement), compartments (organites/zones imbriquées : cytosol / mitochondrie / noyau), hierarchy (arbre de classification : types de récepteurs, taxonomie) ;
+- template : pathway (flux/cascade : glycolyse, signalisation MAPK, désintégration en cascade), cycle (boucle fermée : Krebs, cycle cellulaire ; nœuds dans l'ordre du cycle), stages (étapes numérotées : mitose, protocole), compartments (zones imbriquées : cytosol / mitochondrie / noyau, atome / cortège / noyau), hierarchy (arbre de classification : récepteurs, familles de nucléides), equation (formule clé + termes annotés : Ec = ΔE - El, T = ln(2) / λ, β⁺ + e⁻ → 2hν ; renseigner formula + un nœud par terme/variable avec sublabel explicatif), scale (échelle graduée / ordres de grandeur / barrière de pénétration : atome 10⁻¹⁰ m vs noyau 10⁻¹⁴ m, α / β / γ ; nœuds ordonnés avec badge chiffré + scaleValue de 0 à 100) ;
 - theme (OBLIGATOIRE : varie la palette selon la discipline, ne mets pas emerald partout) : emerald (métabolisme/biochimie/écologie), ocean (cellule/membrane/chimie/physique), violet (génétique/mitose/neuro/pharmacologie), amber (énergie/anatomie/géologie/économie/histoire), rose (cardio/immuno/signalisation/pathologie), slate (maths/droit/logique/général) ;
-- ${DIAGRAM_NODES.min} à ${DIAGRAM_NODES.max} nœuds ; id court sans espace ; label = terme EXACT du cours, ${DIAGRAM_LABEL_MAX} caractères au plus, écriture affichée sans crochets (ex. « ATP », « Ca²⁺ ») ;
-- group : 2 à 4 catégories sémantiques claires (pour coder par couleur + légende automatique) ; badge facultatif très court sous le libellé (ex. « 6 C », « +2 ATP », « ~1 ms ») ; sublabel court utile sur stages ; role « start »/« end » pour entrée/sortie ; icon uniquement parmi la liste autorisée ;
+- ${DIAGRAM_NODES.min} à ${DIAGRAM_NODES.max} nœuds ; id court sans espace ; label = terme EXACT du cours, ${DIAGRAM_LABEL_MAX} caractères au plus, écriture affichée sans crochets (ex. « ATP », « Ca²⁺ », « Ec ») ;
+- group : 2 à 4 catégories sémantiques claires (pour coder par couleur + légende automatique) ; badge facultatif très court sous le libellé (ex. « 6 C », « +2 ATP », « 10⁻¹⁴ m ») ; sublabel court utile sur stages/equation/scale ; role « start »/« end » pour entrée/sortie ; icon uniquement parmi la liste autorisée (inclut atom, wave, radiation, energy, shield, pill, flask, bell_curve, lung pour physique/chimie/pharma/biostats/médecine) ;
+- formula (obligatoire pour template = equation) : la formule exacte affichée en grand en haut (60 car. max, ex. « Ec = ΔE - El ») ; chaque terme apparaissant dans formula s'illumine quand son nœud est prononcé ;
+- scaleValue (facultatif pour template = scale, 0..100) : amplitude relative du marqueur et de la barre proportionnelle ;
 - summary (pour cycle) : 2 à 4 bilans très courts affichés au centre du cercle (ex. « 2 CO₂ », « 3 NADH ») ;
-- liens (from → to) uniquement entre id déclarés, dans le sens décrit par le cours ; kind = normal, inhibit (rétrocontrôle négatif ⊣), reversible (⇄), transport (passage transmembranaire) ; label du lien facultatif (enzyme, réactif, bilan), très court ;
+- liens (from → to) uniquement entre id déclarés, dans le sens décrit par le cours (peut être [] pour stages, equation ou scale) ; kind = normal, inhibit (rétrocontrôle négatif ⊣), reversible (⇄), transport (passage transmembranaire) ; label du lien facultatif (enzyme, réactif, bilan), très court ;
 - uniquement des éléments et des relations présents dans le texte du cours : chaque nœud et chaque lien sera vérifié, un seul élément non attesté fait abandonner le schéma ;
 - la narration des scènes qui montrent le schéma doit PRONONCER chaque libellé tel quel, dans l'ordre où il doit apparaître à l'écran ;
 - plusieurs scènes consécutives peuvent montrer le même schéma avec un focusNodeId différent (la caméra glisse d'un nœud à l'autre).
