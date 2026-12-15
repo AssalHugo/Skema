@@ -85,7 +85,11 @@ export function LiveCapsulePlayer({
         const generated = findGeneratedDiagram(sb.generatedDiagrams, scene.generatedDiagramId);
         if (scene.visualType === "generated_diagram" && generated && el instanceof SVGSVGElement) {
           el.setAttribute("viewBox", cameraViewBox(frame, generated.layout));
-        } else if (scene.visualType === "diagram" && scene.diagramUrl && el instanceof HTMLImageElement) {
+        } else if (
+          (scene.visualType === "diagram" || scene.visualType === "illustration") &&
+          scene.diagramUrl &&
+          el instanceof HTMLImageElement
+        ) {
           el.style.transform = cameraTransform(frame, plan.oversample);
         }
       }

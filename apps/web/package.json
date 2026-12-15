@@ -14,6 +14,7 @@
     "db:studio": "drizzle-kit studio",
     "check:r2": "tsx --conditions=react-server scripts/check-r2.ts",
     "check:gemini": "tsx --conditions=react-server scripts/check-gemini.ts",
+    "check:image": "tsx --conditions=react-server scripts/check-image.ts",
     "check:youtube": "tsx --conditions=react-server scripts/check-youtube.ts"
   },
   "dependencies": {

@@ -86,29 +86,34 @@ export function SceneVisual({
     );
   }
 
-  if (scene.visualType === "diagram" && scene.diagramUrl) {
+  if ((scene.visualType === "diagram" || scene.visualType === "illustration") && scene.diagramUrl) {
+    const isIllustration = scene.visualType === "illustration";
     const ratio = diagramPanelRatio(scene.diagramWidth, scene.diagramHeight);
     return (
       <div className="relative flex h-full w-full items-center justify-center [container-type:size]">
         <div
-          className="relative overflow-hidden rounded-3xl bg-white shadow-[0_20px_60px_-20px_rgb(0_0_0/0.6)] ring-1 ring-player-line"
+          className={`relative overflow-hidden rounded-3xl shadow-[0_20px_60px_-20px_rgb(0_0_0/0.6)] ring-1 ring-player-line ${
+            isIllustration ? "bg-player-surface" : "bg-white"
+          }`}
           style={{ aspectRatio: String(ratio), width: `min(100cqw, calc(100cqh * ${ratio}))` }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element -- WebP déjà optimisé sur R2 */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- WebP/PNG déjà optimisé sur R2 */}
           <img
             ref={cameraRef}
             src={scene.diagramUrl}
             crossOrigin="anonymous"
-            alt={scene.calloutLabel ?? "Schéma du cours"}
+            alt={scene.calloutLabel ?? (isIllustration ? "Illustration du concept" : "Schéma du cours")}
             draggable={false}
             decoding="async"
             // Image ×oversample réduite par la caméra : rastérisée une fois en haute
             // définition, elle reste nette au zoom et ne se re-rastérise pas à chaque image.
-            className="absolute left-1/2 top-1/2 max-w-none select-none object-contain will-change-transform [backface-visibility:hidden]"
+            className={`absolute left-1/2 top-1/2 max-w-none select-none will-change-transform [backface-visibility:hidden] ${
+              isIllustration ? "object-cover" : "object-contain"
+            }`}
             style={{
               width: `${oversample * 100}%`,
               height: `${oversample * 100}%`,
-              padding: `${0.5 * oversample}rem`,
+              padding: isIllustration ? undefined : `${0.5 * oversample}rem`,
               transform: `translate(-50%, -50%) scale(${1 / oversample})`,
             }}
           />
@@ -120,7 +125,7 @@ export function SceneVisual({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ delay: 0.25, type: "spring", stiffness: 420, damping: 26 }}
-                className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-player-bg/90 px-3 py-1 text-sm font-bold text-player-text shadow-lg ring-1 ring-player-line"
+                className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-player-bg/90 px-3 py-1 text-sm font-bold text-player-text shadow-lg ring-1 ring-player-line backdrop-blur"
               >
                 <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
                 {scene.calloutLabel}
