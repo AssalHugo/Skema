@@ -143,6 +143,32 @@ export class StructuredOutputError extends Error {
 }
 
 /**
+ * Convertit un schéma Zod en JSON Schema accepté par Gemini (`responseJsonSchema`).
+ * Retire les bornes `minItems`/`maxItems` et les bornes d'entiers `SAFE_INTEGER`
+ * qui provoquent une explosion combinatoire d'états côté serveur Gemini (400
+ * `too many states for serving`), tout en conservant la validation Zod complète
+ * côté serveur via `zodSchema.parse()`.
+ */
+export function toGeminiJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
+  const raw = z.toJSONSchema(zodSchema, { target: "draft-2020-12" }) as Record<string, unknown>;
+  const strip = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(strip);
+    if (node && typeof node === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        if (k === "minItems" || k === "maxItems") continue;
+        if (k === "minimum" && v === Number.MIN_SAFE_INTEGER) continue;
+        if (k === "maximum" && v === Number.MAX_SAFE_INTEGER) continue;
+        out[k] = strip(v);
+      }
+      return out;
+    }
+    return node;
+  };
+  return strip(raw) as Record<string, unknown>;
+}
+
+/**
  * Génère une sortie JSON conforme à `zodSchema`.
  * Le schéma est transmis à Gemini (`responseJsonSchema`) puis revalidé côté
  * serveur : on ne fait jamais confiance au modèle pour respecter le contrat.
@@ -155,7 +181,7 @@ export async function generateStructured<S extends z.ZodType>(
   const tier = opts.tier ?? "quality";
   const model = opts.model ?? resolveModel(tier);
   const thinkingLevel = opts.thinkingLevel ?? DEFAULT_THINKING[tier];
-  const jsonSchema = z.toJSONSchema(zodSchema, { target: "draft-2020-12" });
+  const jsonSchema = toGeminiJsonSchema(zodSchema);
   const ai = getGemini(opts.apiVersion);
 
   let totalCost = 0;
@@ -220,7 +246,7 @@ export interface BatchStructuredItem {
   metadata?: Record<string, unknown>;
 }
 
-export interface GenerateStructuredBatchOptions extends UsageContext {
+export interface GenerateStructuredBatchOptions<T = unknown> extends UsageContext {
   displayName: string;
   tier?: ModelTier;
   model?: string;
@@ -232,6 +258,10 @@ export interface GenerateStructuredBatchOptions extends UsageContext {
   timeoutMs?: number;
   /** Permet d'utiliser `wait.for` dans Trigger.dev au lieu d'un `setTimeout`. */
   sleep?: (ms: number) => Promise<void>;
+  /** Normalisation de repli si Gemini Batch ignore `responseJsonSchema` (ex. tableau nu). */
+  parseFallback?: (raw: string | undefined) => T | null;
+  /** Repli sur `generateStructured` temps réel si un élément Batch échoue la validation (défaut : true). */
+  fallbackToRealtime?: boolean;
 }
 
 export interface BatchStructuredResult<T> {
@@ -255,7 +285,7 @@ const TERMINAL_BATCH_STATES = new Set<JobState>([
 export async function generateStructuredBatch<S extends z.ZodType>(
   zodSchema: S,
   items: BatchStructuredItem[],
-  opts: GenerateStructuredBatchOptions,
+  opts: GenerateStructuredBatchOptions<z.infer<S>>,
 ): Promise<BatchStructuredResult<z.infer<S>>> {
   await assertWithinBudget();
   if (!items.length) {
@@ -264,7 +294,7 @@ export async function generateStructuredBatch<S extends z.ZodType>(
   const tier = opts.tier ?? "quality";
   const model = opts.model ?? resolveModel(tier);
   const thinkingLevel = opts.thinkingLevel ?? DEFAULT_THINKING[tier];
-  const jsonSchema = z.toJSONSchema(zodSchema, { target: "draft-2020-12" });
+  const jsonSchema = toGeminiJsonSchema(zodSchema);
   const ai = getGemini(opts.apiVersion);
   const pollMs = opts.pollIntervalMs ?? 30_000;
   const deadline = Date.now() + (opts.timeoutMs ?? 20 * 60_000);
@@ -328,6 +358,44 @@ export async function generateStructuredBatch<S extends z.ZodType>(
       const data = zodSchema.parse(JSON.parse(raw ?? ""));
       results.push({ data, costUsd, tokens });
     } catch (err) {
+      const normalized = opts.parseFallback?.(raw) ?? null;
+      if (normalized !== null) {
+        console.warn(`[gemini-batch] sortie #${i} normalisée par repli (${opts.task}, ${jobName})`);
+        results.push({ data: normalized, costUsd, tokens });
+        continue;
+      }
+      if (opts.fallbackToRealtime !== false) {
+        console.warn(
+          `[gemini-batch] sortie #${i} non conforme au schéma (${opts.task}, ${jobName}), repli temps réel`,
+          { rawPreview: raw?.slice(0, 200), finishReason: resp?.candidates?.[0]?.finishReason },
+        );
+        const realtime = await generateStructured(zodSchema, {
+          task: opts.task,
+          contents: items[i].contents,
+          tier: opts.tier,
+          model: opts.model,
+          systemInstruction: opts.systemInstruction,
+          thinkingLevel: opts.thinkingLevel,
+          temperature: opts.temperature,
+          apiVersion: opts.apiVersion,
+          courseId: opts.courseId,
+          chapterId: opts.chapterId,
+          episodeId: opts.episodeId,
+          metadata: { ...opts.metadata, ...items[i].metadata, batchFallbackFrom: jobName, index: i },
+        });
+        totalCostUsd += realtime.costUsd;
+        results.push({
+          data: realtime.data,
+          costUsd: costUsd + realtime.costUsd,
+          tokens: {
+            inputTokens: tokens.inputTokens + realtime.tokens.inputTokens,
+            outputTokens: tokens.outputTokens + realtime.tokens.outputTokens,
+            thinkingTokens: tokens.thinkingTokens + realtime.tokens.thinkingTokens,
+            toolUsePromptTokens: tokens.toolUsePromptTokens + realtime.tokens.toolUsePromptTokens,
+          },
+        });
+        continue;
+      }
       throw new StructuredOutputError(
         `Sortie Gemini Batch #${i} non conforme au schéma (${opts.task}, ${model})`,
         raw,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { toGeminiJsonSchema } from "@/lib/ai/gemini";
 import { toSsmlUnits } from "@/lib/tts/ssml";
 import { EpisodeScript, annotatedScript, scriptPrompt, scriptWordCount } from "./script";
 import { buildDisplaySegments, buildStoryboard, clipHighlight, fallbackHighlight, normalizeCamera, sceneWordRanges, shuffleQuiz } from "./storyboard";
@@ -323,5 +324,13 @@ describe("highlightText et repli kinetic_text", () => {
       fallbackHighlight("Ce noyau atomique contient [A|a] nucléons, donc [Z|zède] protons et [N|ène] neutrons."),
       "Ce noyau atomique contient A nucléons",
     );
+  });
+});
+
+describe("toGeminiJsonSchema", () => {
+  it("retire minItems, maxItems et les bornes SAFE_INTEGER sur EpisodeScript", () => {
+    const serialized = JSON.stringify(toGeminiJsonSchema(EpisodeScript));
+    assert.doesNotMatch(serialized, /"(minItems|maxItems)"/);
+    assert.doesNotMatch(serialized, /-9007199254740991|9007199254740991/);
   });
 });
