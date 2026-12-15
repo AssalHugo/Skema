@@ -5,6 +5,8 @@
 interface Price {
   input: number;
   output: number;
+  /** Tarif des `thinkingTokens` si différent de `output` (ex. modèles image). */
+  thinking?: number;
 }
 
 export const PROMO_END_3_8_FLASH = Date.UTC(2027, 0, 1);
@@ -23,8 +25,8 @@ export function geminiPrice(model: string, at: Date = new Date()): Price | undef
     case "gemini-3.5-flash-lite":
       return { input: 0.3, output: 2.5 };
     case "gemini-nano-banana-3":
-      // ~1 120 tokens de sortie par image 1K ≈ 0,034 $ / image.
-      return { input: 1.5, output: 30 };
+      // ~1 120 tokens image par 1K (30 $/1M) + thinking (7,50 $/1M) ≈ 0,034–0,043 $ / image.
+      return { input: 1.5, output: 30, thinking: 7.5 };
     case "gemini-2.5-flash-image":
       // ~1 290 tokens de sortie par image 1K ≈ 0,039 $ / image.
       return { input: 0.3, output: 30 };
@@ -54,6 +56,11 @@ export function geminiCostUsd(
 ): number {
   const p = geminiPrice(model, at);
   if (!p) return 0;
-  const base = (t.inputTokens / 1e6) * p.input + (t.outputTokens / 1e6) * p.output;
+  const thinking = p.thinking !== undefined ? Math.min(t.thinkingTokens, t.outputTokens) : 0;
+  const candidateOutput = t.outputTokens - thinking;
+  const base =
+    (t.inputTokens / 1e6) * p.input +
+    (candidateOutput / 1e6) * p.output +
+    (thinking / 1e6) * (p.thinking ?? p.output);
   return opts?.batch ? base * GEMINI_BATCH_DISCOUNT : base;
 }

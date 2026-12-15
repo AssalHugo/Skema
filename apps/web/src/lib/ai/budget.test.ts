@@ -53,6 +53,15 @@ describe("garde-fou budgétaire (phase 5)", () => {
     });
     // 100 * 1.50 / 1e6 + 1120 * 30 / 1e6 = 0.00015 + 0.0336 = 0.03375
     assert.ok(Math.abs(nano3Cost - 0.03375) < 1e-6);
+
+    const nano3ThinkingCost = geminiCostUsd("gemini-nano-banana-3", {
+      inputTokens: 68,
+      outputTokens: 2298,
+      thinkingTokens: 1178,
+      toolUsePromptTokens: 0,
+    });
+    // 68 * 1.50 / 1e6 + 1120 * 30 / 1e6 + 1178 * 7.50 / 1e6 = 0.042537
+    assert.ok(Math.abs(nano3ThinkingCost - 0.042537) < 1e-6);
   });
 });
 
