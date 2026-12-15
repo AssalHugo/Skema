@@ -29,7 +29,28 @@ export interface DisplaySegment {
   sceneIndex: number;
 }
 
-export type VisualType = "diagram" | "generated_diagram" | "kinetic_text" | "comparison_card";
+export type VisualType = "diagram" | "generated_diagram" | "micro_scene" | "kinetic_text" | "comparison_card";
+
+export type MicroScenePreset =
+  | "atom_zoom"
+  | "wave_transition"
+  | "particle_emission"
+  | "exponential_decay"
+  | "flux_gradient";
+
+export interface MicroSceneSpec {
+  preset: MicroScenePreset;
+  /** Palette thématique (résolue automatiquement selon le preset si absente). */
+  theme?: DiagramTheme;
+  /** Courte étiquette d'accent (ex. « Noyau atomique », « Demi-vie T »). */
+  accentLabel?: string;
+  /** Valeur clé ou formule principale (ex. « 99,9 % », « ΔE = hν »). */
+  primaryValue?: string;
+  /** Valeur secondaire ou échelle (ex. « 10⁻¹⁴ m », « λ = 656 nm »). */
+  secondaryValue?: string;
+  /** Nombre d'étapes / niveaux / demi-vies (2..6). */
+  stepCount?: number;
+}
 
 // ---------------------------------------------------------------------------
 // Schémas 2D générés (phase 3.5) : le LLM fournit la structure, le serveur la
@@ -191,6 +212,8 @@ export interface StoryboardScene {
   calloutLabel?: string;
   highlightText?: string;
   comparison?: ComparisonCard;
+  /** 1.3 (Piste 4) : micro-scène SVG paramétrique pilotée par `progress`. */
+  microScene?: MicroSceneSpec;
 }
 
 export interface QuizQuestion {

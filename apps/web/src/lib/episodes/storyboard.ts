@@ -5,6 +5,7 @@
  */
 import { computeReveal } from "@/lib/diagrams/reveal";
 import { normalizeRef } from "@/lib/diagrams/spec";
+import { normalizeMicroSceneSpec } from "@/lib/micro-scenes/presets";
 import type {
   CameraMotion,
   DiagramLayout,
@@ -193,12 +194,14 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       : undefined;
     const comparison =
       rawComparison && rawComparison.leftItems.length && rawComparison.rightItems.length ? rawComparison : undefined;
+    const microScene = s.visualType === "micro_scene" ? normalizeMicroSceneSpec(s.microScene) : undefined;
 
-    // Visuel demandé mais inutilisable (schéma inconnu, comparaison vide) → texte animé.
+    // Visuel demandé mais inutilisable (schéma inconnu, micro-scène invalide, comparaison vide) → texte animé.
     let visualType: VisualType = s.visualType;
     if (visualType === "diagram" && !diagram) visualType = "kinetic_text";
     // Schéma généré absent, refusé par la vérification de fidélité ou sans mise en page → texte animé.
     if (visualType === "generated_diagram" && !generated) visualType = "kinetic_text";
+    if (visualType === "micro_scene" && !microScene) visualType = "kinetic_text";
     if (visualType === "comparison_card" && !comparison) visualType = "kinetic_text";
 
     const scene: StoryboardScene = {
@@ -231,9 +234,12 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
       });
     }
     if (visualType === "comparison_card") scene.comparison = comparison;
+    if (visualType === "micro_scene" && microScene) scene.microScene = microScene;
     if (visualType === "kinetic_text" && !scene.highlightText) {
-      // Repli : la première phrase de la scène, en version affichée.
-      scene.highlightText = label(displayText(s.narration).split(/(?<=[.!?…])\s/u)[0], 40);
+      // Repli : valeur clé de la micro-scène éventuelle, sinon première phrase de la scène.
+      scene.highlightText =
+        label(s.microScene?.primaryValue ?? s.microScene?.accentLabel, 40) ??
+        label(displayText(s.narration).split(/(?<=[.!?…])\s/u)[0], 40);
     }
     return scene;
   });

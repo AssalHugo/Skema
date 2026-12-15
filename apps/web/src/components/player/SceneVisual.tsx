@@ -1,9 +1,11 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
 import { resolveDiagramPalette } from "@/lib/diagrams/themes";
+import { isMicroScenePreset } from "@/lib/micro-scenes/presets";
 import { type CameraFrame, comparisonItemOrder, diagramPanelRatio, sceneProgress } from "@/lib/player/timeline";
 import type { GeneratedDiagram as Diagram, StoryboardScene } from "@/lib/storyboard/types";
 import { GeneratedDiagram } from "./GeneratedDiagram";
+import { MicroScene } from "./MicroScene";
 
 /**
  * Élément sur lequel le lecteur peint la caméra à chaque image (hors rendu
@@ -126,6 +128,17 @@ export function SceneVisual({
           </AnimatePresence>
         </div>
       </div>
+    );
+  }
+
+  if (scene.visualType === "micro_scene" && scene.microScene && isMicroScenePreset(scene.microScene.preset)) {
+    return (
+      <MicroScene
+        spec={scene.microScene}
+        progress={progress}
+        calloutLabel={scene.calloutLabel}
+        instanceId={instanceId}
+      />
     );
   }
 

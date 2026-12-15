@@ -13,6 +13,8 @@ import {
   diagramSpecIssues,
   normalizeRef,
 } from "@/lib/diagrams/spec";
+import { DIAGRAM_THEMES } from "@/lib/diagrams/themes";
+import { MICRO_SCENE_PRESETS, MICRO_SCENE_STEP_BOUNDS } from "@/lib/micro-scenes/presets";
 import { countWords } from "@/lib/tts/ssml";
 
 export const SCRIPT_WORDS = { min: 150, max: 210 } as const;
@@ -26,7 +28,7 @@ const Scene = z.object({
     .describe(
       "Texte dit pendant la scène, annoté [affiché|prononcé] pour chaque sigle, nombre, unité, symbole ou exposant",
     ),
-  visualType: z.enum(["diagram", "generated_diagram", "kinetic_text", "comparison_card"]),
+  visualType: z.enum(["diagram", "generated_diagram", "micro_scene", "kinetic_text", "comparison_card"]),
   diagramRef: z.string().nullable().describe("Référence S1, S2… si visualType = diagram, sinon null"),
   generatedDiagramRef: z
     .string()
@@ -59,6 +61,19 @@ const Scene = z.object({
     })
     .nullable()
     .describe("Deux colonnes à comparer (visualType = comparison_card), sinon null"),
+  microScene: z
+    .object({
+      preset: z.enum(MICRO_SCENE_PRESETS),
+      theme: z.enum(DIAGRAM_THEMES).nullish(),
+      accentLabel: z.string().max(40).nullish(),
+      primaryValue: z.string().max(30).nullish(),
+      secondaryValue: z.string().max(30).nullish(),
+      stepCount: z.number().int().min(MICRO_SCENE_STEP_BOUNDS.min).max(MICRO_SCENE_STEP_BOUNDS.max).nullish(),
+    })
+    .nullish()
+    .describe(
+      "Micro-scène animée paramétrique (visualType = micro_scene), sinon null. Presets : atom_zoom, wave_transition, particle_emission, exponential_decay, flux_gradient",
+    ),
 });
 
 export const EpisodeScript = z
@@ -102,6 +117,9 @@ export const EpisodeScript = z
       for (const message of diagramSpecIssues(d)) ctx.addIssue({ code: "custom", path: ["generatedDiagrams", i], message });
     });
     s.scenes.forEach((sc, i) => {
+      if (sc.visualType === "micro_scene" && !sc.microScene) {
+        ctx.addIssue({ code: "custom", path: ["scenes", i, "microScene"], message: "micro_scene sans paramètres microScene" });
+      }
       if (sc.visualType !== "generated_diagram") return;
       const d = sc.generatedDiagramRef ? declared.get(normalizeRef(sc.generatedDiagramRef)) : undefined;
       if (!d) {
@@ -152,7 +170,7 @@ export function scriptPrompt(p: ScriptPromptInput): string {
             `- ${d.ref} (p. ${d.pageNumber}${d.attached ? ", image jointe" : ""})${d.caption ? ` « ${d.caption} »` : ""} : ${d.aiDescription}`,
         )
         .join("\n")
-    : "(aucun schéma du cours : utiliser generated_diagram, kinetic_text et comparison_card)";
+    : "(aucun schéma du cours : utiliser generated_diagram, micro_scene, kinetic_text et comparison_card)";
   const source = p.sourceText.length
     ? p.sourceText.map((s) => `[page ${s.page}]\n${s.text}`).join("\n\n")
     : "(texte du cours indisponible : s'en tenir strictement au résumé ci-dessus)";
@@ -191,9 +209,15 @@ Annotation de prononciation OBLIGATOIRE dans la narration — syntaxe [affiché|
 Visuels de chaque scène :
 - diagram : diagramRef = une référence de la liste ; camera pointe la zone du schéma commentée à ce moment (focusX/focusY en % depuis le coin haut gauche, fromScale 1 à 1,3, toScale 1 à 2,5) ; calloutLabel nomme l'élément montré ;
 - generated_diagram : schéma 2D construit à partir de la STRUCTURE que tu décris dans generatedDiagrams (voir ci-dessous) ; generatedDiagramRef = sa référence (G1, G2) ; focusNodeId = l'id du nœud commenté à ce moment, ou null pour la vue d'ensemble ;
+- micro_scene : micro-animation SVG paramétrique (style 3Blue1Brown / Brilliant) pour les phénomènes physiques, atomiques, ondulatoires ou probabilistes — renseigner microScene { preset, theme?, accentLabel?, primaryValue?, secondaryValue?, stepCount? (2..6) } avec un preset parmi :
+  • atom_zoom : zoom de l'atome (nuage électronique) vers le noyau dense (ex. 99,9 % de la masse dans 10⁻¹⁴ m) ;
+  • wave_transition : niveaux d'énergie + onde électromagnétique hν (excitation, désexcitation, spectres) ;
+  • particle_emission : noyau émettant une particule (α, β, γ) à travers une barrière ou trajectoire ;
+  • exponential_decay : grille de noyaux/éléments dont une fraction se désintègre à chaque demi-vie T ;
+  • flux_gradient : flux/diffusion d'espèces à travers un gradient ou une membrane ;
 - kinetic_text : highlightText = le mot-clé, la valeur ou la formule à retenir (40 caractères max) ;
 - comparison_card : comparison avec 2 colonnes de 2 à 4 éléments courts (ex. procaryote / eucaryote) ;
-- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon un schéma généré si le concept a une structure (voie, cycle, étapes, compartiments, hiérarchie), sinon kinetic_text ou comparison_card ;
+- priorité : un schéma du cours (diagram) s'il illustre la scène, sinon une micro_scene (si phénomène atomique, onde, particule, décroissance, flux) ou un generated_diagram (si voie, cycle, étapes, compartiments, hiérarchie), sinon kinetic_text ou comparison_card ;
 - utiliser au moins un schéma du cours s'il y en a ; mettre null dans les champs qui ne concernent pas le visuel choisi.
 
 Schémas générés (generatedDiagrams, ${MAX_GENERATED_DIAGRAMS} au plus, [] si inutile) — tu décris une structure, le dessin est automatique :

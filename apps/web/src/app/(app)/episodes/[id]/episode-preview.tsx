@@ -220,7 +220,7 @@ export function EpisodePreview({ episode, isDev }: { episode: EpisodeForUser; is
   const aside = (
     <>
       <div className="player relative mx-auto aspect-[9/16] w-full max-w-[280px] overflow-hidden rounded-[var(--radius-frame)] bg-player-bg text-player-text shadow-[var(--shadow-card)]">
-        {generatedDiagram ? (
+        {generatedDiagram || scene.visualType === "micro_scene" ? (
           <div className="absolute inset-0 flex items-center p-3 pt-20 pb-24">
             <PlayerSceneVisual
               scene={scene}
