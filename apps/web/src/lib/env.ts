@@ -68,6 +68,8 @@ export const ingestEnv = lazy(
     // gemini (défaut, validé en S.2) | mistral (repli si les seuils de S.2 échouent)
     PDF_EXTRACTOR: emptyToUndefined(z.enum(["gemini", "mistral"]).default("gemini")),
     MISTRAL_API_KEY: emptyToUndefined(z.string().min(1).optional()),
+    // off (défaut, temps réel) | ingest (Gemini Batch −50 % pour les ingestions non urgentes)
+    GEMINI_BATCH_MODE: emptyToUndefined(z.enum(["off", "ingest"]).default("off")),
   }),
 );
 
@@ -106,5 +108,16 @@ export const feedEnv = lazy(
   z.object({
     // Capsules générées par extrait YouTube dans le feed (2 = ratio 2:1, 0 = pas de YouTube).
     FEED_GENERATED_PER_YOUTUBE: emptyToUndefined(z.coerce.number().int().min(0).max(10).default(2)),
+  }),
+);
+
+export const budgetEnv = lazy(
+  z.object({
+    // Garde-fou applicatif (phase 5) : les tâches IA/TTS sont suspendues au-delà.
+    MONTHLY_BUDGET_EUR: emptyToUndefined(z.coerce.number().min(0).default(10)),
+    // Taux de conversion USD → EUR pour comparer ai_usage.cost_usd au plafond en euros.
+    USD_TO_EUR: emptyToUndefined(z.coerce.number().positive().default(0.95)),
+    // Seuil d'alerte sur le palier gratuit TTS mensuel (défaut : 80 %).
+    TTS_FREE_TIER_WARN_RATIO: emptyToUndefined(z.coerce.number().min(0).max(1).default(0.8)),
   }),
 );

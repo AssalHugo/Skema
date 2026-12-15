@@ -15,6 +15,7 @@
 import { AbortTaskRunError, logger, schemaTask } from "@trigger.dev/sdk";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { assertWithinBudget } from "@/lib/ai/budget";
 import { generateStructured } from "@/lib/ai/gemini";
 import { prepareGeneratedDiagrams } from "@/lib/diagrams/prepare";
 import { getDb, schema } from "@/lib/db";
@@ -50,6 +51,7 @@ export const generateEpisode = schemaTask({
   // Chaque essai refait Gemini + TTS : un seul nouvel essai.
   retry: { maxAttempts: 2 },
   run: async ({ conceptId, force }) => {
+    await abortIfPermanent(() => assertWithinBudget());
     const db = getDb();
     const [row] = await db
       .select({ concept: concepts, chapter: chapters, course: courses })

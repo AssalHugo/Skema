@@ -31,6 +31,7 @@ const STRUCTURE_LABEL: Record<string, string> = {
 export function CourseView({ initial }: { initial: CourseOverview }) {
   const [data, setData] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
   const [submitting, setSubmitting] = useState<Record<string, boolean>>({});
   const { course, chapters } = data;
   const busy =
@@ -65,7 +66,11 @@ export function CourseView({ initial }: { initial: CourseOverview }) {
     setError(null);
     setSubmitting((s) => ({ ...s, [chapterId]: true }));
     try {
-      const res = await fetch(`/api/chapters/${chapterId}/generate${force ? "?force=1" : ""}`, { method: "POST" });
+      const qs = new URLSearchParams();
+      if (force) qs.set("force", "1");
+      if (batchMode) qs.set("batch", "1");
+      const query = qs.toString();
+      const res = await fetch(`/api/chapters/${chapterId}/generate${query ? `?${query}` : ""}`, { method: "POST" });
       if (!res.ok) setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Erreur ${res.status}`);
       await refresh();
     } catch {
@@ -95,6 +100,17 @@ export function CourseView({ initial }: { initial: CourseOverview }) {
               STRUCTURE_LABEL[course.structureSource ?? ""] ?? course.structureSource
             }`}
         </p>
+        {course.status === "ready" && (
+          <label className="flex items-center gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={batchMode}
+              onChange={(e) => setBatchMode(e.target.checked)}
+              className="accent-accent"
+            />
+            Mode économique Gemini Batch (−50 %, plus lent)
+          </label>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-sm text-red-400">

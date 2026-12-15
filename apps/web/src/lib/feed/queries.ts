@@ -50,9 +50,14 @@ export async function getFeedForUser(
         filter.chapterId ? eq(concepts.chapterId, filter.chapterId) : undefined,
       ),
     )
-    // Capsules jamais terminées d'abord, puis l'ordre pédagogique du cours.
+    // 1) Révisions dues (next_review_at <= now()) ; 2) capsules jamais terminées ; 3) révisions futures.
     .orderBy(
-      sql`coalesce(${userProgress.watchedPct}, 0) >= 90`,
+      sql`case
+        when ${userProgress.nextReviewAt} is not null and ${userProgress.nextReviewAt} <= now() then 0
+        when coalesce(${userProgress.watchedPct}, 0) < 90 then 1
+        else 2
+      end`,
+      asc(userProgress.nextReviewAt),
       asc(courses.createdAt),
       asc(chapters.orderIndex),
       asc(concepts.orderIndex),

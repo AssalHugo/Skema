@@ -1,12 +1,15 @@
 import { AbortTaskRunError } from "@trigger.dev/sdk";
+import { BudgetExceededError } from "@/lib/ai/budget";
 import { WorkerError } from "@/lib/worker/client";
 
-/** Erreur définitive du worker (PDF corrompu, protégé…) : pas de nouvel essai. */
+/** Erreur définitive (worker ou budget dépassé) : pas de nouvel essai. */
 export async function abortIfPermanent<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
-    if (err instanceof WorkerError && err.isPermanent) throw new AbortTaskRunError(err.message);
+    if ((err instanceof WorkerError && err.isPermanent) || err instanceof BudgetExceededError) {
+      throw new AbortTaskRunError(err.message);
+    }
     throw err;
   }
 }

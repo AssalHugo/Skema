@@ -61,6 +61,21 @@ cd services/gcp-worker && python -m venv .venv && .venv/bin/pip install -r requi
 4. **Better Auth** : `BETTER_AUTH_SECRET=$(openssl rand -base64 32)`. Google OAuth facultatif (redirect URI `<BETTER_AUTH_URL>/api/auth/callback/google`).
 5. **Trigger.dev** : créer le projet, renseigner `TRIGGER_PROJECT_REF` et `TRIGGER_SECRET_KEY`. Dans les variables d'environnement du projet Trigger.dev, recopier `DATABASE_URL`, `R2_*`, `GEMINI_*`, `GCP_WORKER_URL`, `GCP_WORKER_SECRET`, `PDF_EXTRACTOR`, `TTS_*` et `YOUTUBE_*` (les tâches tournent chez Trigger.dev, pas sur Vercel).
 
+## Phase 5 — budget, robustesse, finitions
+
+- **Garde-fou budgétaire** (`src/lib/ai/budget.ts`) : avant chaque appel Gemini (`generateStructured`, `generateStructuredBatch`), chaque synthèse TTS (`synthesizeWithFallback`) et à l'entrée des tâches Trigger.dev (`ingest-chapter`, `generate-episode`, `curate-youtube`), compare le cumul mensuel de `ai_usage.cost_usd` (converti via `USD_TO_EUR`) à `MONTHLY_BUDGET_EUR` ; lève `BudgetExceededError` (erreur définitive, sans nouvel essai) et renvoie HTTP 402 sur `POST /api/chapters/<id>/generate`.
+- **Suivi du palier gratuit TTS** : `logTtsUsage()` et `GET /api/budget` calculent la consommation mensuelle par famille de voix (`neural2`, `wavenet`, `standard`, `chirp3-hd`) et signalent dès `TTS_FREE_TIER_WARN_RATIO` (80 % par défaut) dans les logs, dans `ai_usage.metadata.freeTierWarning` et sur `/`.
+- **Gemini Batch (−50 %)** : `generateStructuredBatch()` et `detectFiguresGeminiBatch()` pour les ingestions non urgentes (`GEMINI_BATCH_MODE=ingest`, `?batch=1` ou case à cocher sur `/courses/<id>`).
+- **Répétition espacée (SM-2 simplifié)** : `src/lib/feed/sm2.ts` et `POST /api/progress` calculent `review_count`, `interval_days`, `ease_factor` et `next_review_at` (migration `0006_spaced_repetition.sql`) ; `getFeedForUser()` place les révisions dues (`next_review_at <= now()`) en tête du feed.
+- **Bascule au 01/01/2027** : `resolveModel("bulk")` bascule automatiquement de `gemini-3.8-flash` vers `GEMINI_MODEL_QUALITY` (`gemini-4-hydrogen`) à la fin de la promo, en plus de la variable `GEMINI_MODEL_BULK`.
+
+### Phase 5 — critères de fin
+
+- [ ] Migration `0006_spaced_repetition.sql` appliquée (`pnpm db:migrate`)
+- [ ] Plafond budgétaire testé (`MONTHLY_BUDGET_EUR=0` → blocage immédiat sur `/api/chapters/<id>/generate` et Trigger.dev)
+- [ ] Mode Gemini Batch testé sur un chapitre (`?batch=1`, coût divisé par 2 dans `ai_usage`)
+- [ ] Révisions espacées vérifiées (`POST /api/progress` → `next_review_at` renseigné)
+
 ## Phase 4 — curation YouTube (moteur 1)
 
 ```

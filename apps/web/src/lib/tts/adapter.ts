@@ -13,7 +13,8 @@
 import "server-only";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
-import { ttsEnv } from "@/lib/env";
+import { budgetEnv, ttsEnv } from "@/lib/env";
+import { assertWithinBudget, computeTtsQuotaStatus, monthStartUtc } from "@/lib/ai/budget";
 import type { WordTimestamp } from "@/lib/storyboard/types";
 import { synthesizeSpeech, WorkerError, type TtsResult } from "@/lib/worker/client";
 import { ttsListCostUsd, ttsMarginalCostUsd, voiceFamily } from "./pricing";
@@ -206,6 +207,7 @@ export interface TTSOutcome extends TTSResult {
  * Sans repli configuré, un verdict négatif est conservé (signalé dans les métriques).
  */
 export async function synthesizeWithFallback(req: TTSRequest, ctx: TTSUsageContext): Promise<TTSOutcome> {
+  await assertWithinBudget();
   const providers = [getTTSProvider(), getFallbackProvider()].filter((p): p is TTSProvider => p !== null);
   const attempts: TTSOutcome["attempts"] = [];
   const rejected: { result: TTSResult; index: number }[] = [];
@@ -246,9 +248,7 @@ async function logTtsUsage(result: TTSResult, ctx: TTSUsageContext): Promise<num
   let costUsd = ttsListCostUsd(result.voice, result.billableChars);
   try {
     const db = getDb();
-    const monthStart = new Date();
-    monthStart.setUTCDate(1);
-    monthStart.setUTCHours(0, 0, 0, 0);
+    const monthStart = monthStartUtc();
     const [row] = await db
       .select({ chars: sql<number>`coalesce(sum(${schema.aiUsage.characters}), 0)::int` })
       .from(schema.aiUsage)
@@ -261,6 +261,16 @@ async function logTtsUsage(result: TTSResult, ctx: TTSUsageContext): Promise<num
       );
     const monthToDate = Number(row?.chars ?? 0);
     costUsd = ttsMarginalCostUsd(result.voice, result.billableChars, monthToDate);
+    const quota = computeTtsQuotaStatus({
+      voice: result.voice,
+      usedChars: monthToDate + result.billableChars,
+      warnRatio: budgetEnv().TTS_FREE_TIER_WARN_RATIO,
+    });
+    if (quota.warning) {
+      console.warn(
+        `[tts-quota] palier gratuit ${family} à ${Math.round(quota.ratio * 100)} % (${quota.usedChars}/${quota.freeCharsPerMonth} car.)`,
+      );
+    }
     await db.insert(schema.aiUsage).values({
       task: ctx.task,
       provider: "google-tts",
@@ -276,6 +286,8 @@ async function logTtsUsage(result: TTSResult, ctx: TTSUsageContext): Promise<num
         charsWithoutMarks: result.billableCharsWithoutMarks,
         listCostUsd: ttsListCostUsd(result.voice, result.billableChars),
         monthToDateChars: monthToDate,
+        freeTierWarning: quota.warning,
+        freeTierRatio: Math.round(quota.ratio * 1000) / 1000,
         requests: result.requests,
         durationMs: result.durationMs,
         verdict: result.verdict,
