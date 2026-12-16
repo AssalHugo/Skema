@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useSignOut } from "@/app/(app)/sign-out-button";
-import { IconChevronRight, IconLogout, IconMore, IconPlay, IconWrench, Spinner } from "@/components/ui/icons";
+import { IconBook, IconChevronRight, IconLogout, IconMore, IconPlay, IconWrench, Spinner } from "@/components/ui/icons";
 import { Sheet } from "@/components/ui/sheet";
 import { ThemeControl } from "@/components/ui/theme-control";
 
@@ -113,9 +113,14 @@ export function AccountMenu({ firstName, initial, email, isDev, placement }: Acc
               Voir une capsule de démo
             </RowLink>
             {isDev && (
-              <RowLink href="/dev" icon={<IconWrench size={20} />} onNavigate={close}>
-                Détails techniques
-              </RowLink>
+              <>
+                <RowLink href="/admin" icon={<IconBook size={20} />} onNavigate={close}>
+                  Vue admin
+                </RowLink>
+                <RowLink href="/dev" icon={<IconWrench size={20} />} onNavigate={close}>
+                  Détails techniques
+                </RowLink>
+              </>
             )}
             <button
               type="button"

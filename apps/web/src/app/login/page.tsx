@@ -14,7 +14,7 @@ export const metadata = { title: "Connexion · Skema" };
  * `/login` (DESIGN.md §8.2) : plein écran, hors shell. Sur desktop, la fiche est posée
  * de biais avec une seconde fiche vide derrière (décor statique, aucune animation).
  */
-export default function LoginPage() {
+export default function LoginPage({ searchParams }: PageProps<"/login">) {
   return (
     <>
       {/* Bande sous la barre d'état iOS (`black-translucent`, §5.4) : la page est hors du shell. */}
@@ -43,7 +43,7 @@ export default function LoginPage() {
             />
             <div className="relative lg:rotate-[-0.6deg]">
               <Suspense fallback={<LoginFormSkeleton />}>
-                <LoginFormSection />
+                <LoginFormSection searchParams={searchParams} />
               </Suspense>
             </div>
           </div>
@@ -59,12 +59,14 @@ export default function LoginPage() {
   );
 }
 
-async function LoginFormSection() {
+async function LoginFormSection({ searchParams }: { searchParams: PageProps<"/login">["searchParams"] }) {
   await connection();
+  const raw = await searchParams;
+  const initialErrorCode = typeof raw.error === "string" && raw.error.length > 0 ? raw.error : undefined;
   const googleEnabled = Boolean(
     process.env.GOOGLE_OAUTH_CLIENT_ID && process.env.GOOGLE_OAUTH_CLIENT_SECRET,
   );
-  return <LoginForm googleEnabled={googleEnabled} />;
+  return <LoginForm googleEnabled={googleEnabled} initialErrorCode={initialErrorCode} />;
 }
 
 /** Squelette de la fiche : onglets, titre, deux champs et le bouton. */

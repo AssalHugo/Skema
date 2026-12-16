@@ -63,6 +63,8 @@ export const authEnv = lazy(
     BETTER_AUTH_URL: emptyToUndefined(z.url().optional()),
     GOOGLE_OAUTH_CLIENT_ID: emptyToUndefined(z.string().min(1).optional()),
     GOOGLE_OAUTH_CLIENT_SECRET: emptyToUndefined(z.string().min(1).optional()),
+    // E-mails (séparés par des virgules) autorisés à s'inscrire et se connecter.
+    ALLOWED_EMAILS: emptyToUndefined(z.string().default("mahelpav@gmail.com,hugo.assal1@gmail.com")),
   }),
 );
 
@@ -134,7 +136,7 @@ export const budgetEnv = lazy(
 
 export const devEnv = lazy(
   z.object({
-    // E-mails (séparés par des virgules) qui voient les « Détails techniques » en production.
-    SKEMA_DEV_EMAILS: emptyToUndefined(z.string().default("")),
+    // E-mails (séparés par des virgules) qui voient les « Détails techniques » et la vue admin en production.
+    SKEMA_DEV_EMAILS: emptyToUndefined(z.string().default("hugo.assal1@gmail.com")),
   }),
 );

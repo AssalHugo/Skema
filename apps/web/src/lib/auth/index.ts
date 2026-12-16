@@ -5,14 +5,20 @@
  */
 import "server-only";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
+import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { getDb, schema } from "@/lib/db";
 import { authEnv } from "@/lib/env";
+import { isEmailAllowed } from "./allowlist";
+
+const NOT_ALLOWED_MESSAGE = "Accès réservé aux comptes autorisés.";
 
 function createAuth() {
   const env = authEnv();
+  const db = getDb();
   const google =
     env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET
       ? { clientId: env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET }
@@ -21,7 +27,7 @@ function createAuth() {
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
-    database: drizzleAdapter(getDb(), {
+    database: drizzleAdapter(db, {
       provider: "pg",
       schema: {
         user: schema.user,
@@ -32,6 +38,35 @@ function createAuth() {
     }),
     emailAndPassword: { enabled: true, minPasswordLength: 10 },
     socialProviders: google ? { google } : {},
+    user: {
+      // Bloque création de compte, liaison OAuth et connexion OAuth si l'e-mail n'est pas autorisé.
+      validateUserInfo: async ({ user }) => {
+        const email = typeof user.email === "string" ? user.email : undefined;
+        if (!isEmailAllowed(email, env.ALLOWED_EMAILS)) {
+          return { error: "EMAIL_NOT_ALLOWED", errorDescription: NOT_ALLOWED_MESSAGE };
+        }
+      },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // Couvre aussi la connexion e-mail/mot de passe d'un compte déjà en base.
+          before: async (session) => {
+            const [u] = await db
+              .select({ email: schema.user.email })
+              .from(schema.user)
+              .where(eq(schema.user.id, session.userId))
+              .limit(1);
+            if (!u || !isEmailAllowed(u.email, env.ALLOWED_EMAILS)) {
+              throw APIError.from("FORBIDDEN", {
+                code: "EMAIL_NOT_ALLOWED",
+                message: NOT_ALLOWED_MESSAGE,
+              });
+            }
+          },
+        },
+      },
+    },
     // nextCookies doit rester le dernier plugin (cookies posés depuis les Server Actions).
     plugins: [nextCookies()],
   });
@@ -51,7 +86,11 @@ export function getAuth(): Auth {
 export async function getSession() {
   // headers() d'abord : marque la route comme dynamique avant toute lecture de secret.
   const requestHeaders = await headers();
-  return getAuth().api.getSession({ headers: requestHeaders });
+  const session = await getAuth().api.getSession({ headers: requestHeaders });
+  if (session && !isEmailAllowed(session.user.email, authEnv().ALLOWED_EMAILS)) {
+    return null;
+  }
+  return session;
 }
 
 /** Utilisateur courant, ou exception `UnauthorizedError`. */

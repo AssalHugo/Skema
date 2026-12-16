@@ -26,6 +26,7 @@ const MSG = {
   invalidEmail: "Cette adresse e-mail n'a pas l'air valide.",
   passwordTooShort: `Ce mot de passe est trop court${NBSP}: 10${NBSP}caractères minimum.`,
   userExists: "Un compte existe déjà avec cet e-mail. Connecte-toi plutôt.",
+  notAllowed: "Cet e-mail n'est pas autorisé à accéder à cette application.",
   generic: "Connexion impossible pour l'instant. Vérifie ta connexion et réessaie.",
   google: "La connexion avec Google n'a pas abouti.",
 } as const;
@@ -45,16 +46,21 @@ function mapAuthError(error: { code?: string; message?: string }): { field?: Fie
     case "USER_ALREADY_EXISTS":
     case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
       return { text: MSG.userExists };
+    case "EMAIL_NOT_ALLOWED":
+      return { text: MSG.notAllowed };
     default:
       return { text: MSG.generic };
   }
 }
 
-export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
+export function LoginForm({ googleEnabled, initialErrorCode }: { googleEnabled: boolean; initialErrorCode?: string }) {
   const router = useRouter();
   const reduce = useReducedMotion();
   const [mode, setMode] = useState<Mode>("signin");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => {
+    if (!initialErrorCode) return null;
+    return initialErrorCode === "EMAIL_NOT_ALLOWED" ? MSG.notAllowed : MSG.google;
+  });
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [pending, setPending] = useState<null | "email" | "google">(null);
   // Premier champ invalide d'une tentative : reçoit le focus (la bulle native est remplacée).
@@ -120,7 +126,11 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
     setFieldErrors({});
     setPending("google");
     try {
-      const { error } = await signIn.social({ provider: "google", callbackURL: "/" });
+      const { error } = await signIn.social({
+        provider: "google",
+        callbackURL: "/",
+        errorCallbackURL: "/login",
+      });
       if (error) {
         setError(MSG.google);
         setPending(null);
