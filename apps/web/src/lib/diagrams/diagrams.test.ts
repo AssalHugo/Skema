@@ -6,6 +6,7 @@ import { buildEdgePath, GeneratedDiagram } from "@/components/player/GeneratedDi
 import { EpisodeScript, annotatedScript } from "@/lib/episodes/script";
 import { buildStoryboard, focusCamera, type PreparedDiagram } from "@/lib/episodes/storyboard";
 import {
+  cameraFocusAt,
   cameraFrameAt,
   cameraPlans,
   cameraViewBox,
@@ -20,7 +21,7 @@ import type { DiagramLayout, DiagramSpec, GeneratedStoryboard, LayoutBox, WordTi
 import { toSsmlUnits } from "@/lib/tts/ssml";
 import { fidelityPrompt, fidelityVerdict } from "./fidelity";
 import { layoutDiagram, overlaps } from "./layout";
-import { REVEAL_LEAD_MS, computeReveal, labelTokens, normalizeToken } from "./reveal";
+import { REVEAL_LEAD_MS, computeReveal, labelTokens, nodeMentions, normalizeToken } from "./reveal";
 import { diagramSpecIssues, toDiagramSpec, type DiagramSpecInput } from "./spec";
 import { CYCLE_MEDALLION_R, NODE_MAX_CHARS, edgeKey, nodeSize, wrapLabel } from "./text";
 import { resolveDiagramPalette, resolveNodeColors } from "./themes";
@@ -730,6 +731,61 @@ describe("storyboard 1.2", () => {
     assert.equal(revealProgress(r, r + REVEAL_FADE_MS), 1);
     assert.ok(revealProgress(r, r + REVEAL_FADE_MS / 2) > 0.4);
     assert.notEqual(renderKey(sb, r + 10), renderKey(sb, r + REVEAL_FADE_MS / 2));
+  });
+});
+
+describe("caméra qui suit la narration (schémas générés)", () => {
+  const ctxOf = (sb: GeneratedStoryboard) => ({ generatedDiagrams: sb.generatedDiagrams, wordTimings: sb.wordTimings });
+
+  it("repère chaque mention d'un nœud dans une plage de mots", async () => {
+    const sb = build(await prepared());
+    const scene = sb.scenes[2];
+    const ids = nodeMentions(krebs, sb.wordTimings, scene.startWord, scene.endWord).map((m) => m.nodeId);
+    assert.deepEqual(ids, ["akg", "succoa"]);
+  });
+
+  it("le spotlight suit l'élément cité, pas un nœud fixe par scène", async () => {
+    const sb = build(await prepared());
+    const plans = cameraPlans(sb.scenes, ctxOf(sb));
+    const scene = sb.scenes[3]; // « Succinate, fumarate, malate. » (focusNodeId du script : malate)
+    const mentions = nodeMentions(krebs, sb.wordTimings, scene.startWord, scene.endWord);
+    assert.equal(mentions[0].nodeId, "succinate");
+    const focus = cameraFocusAt(plans[3], mentions[0].startMs);
+    assert.ok(focus?.includes("succinate"), `spotlight sur ${focus}`);
+  });
+
+  it("l'élément cité et TOUT ce qu'il relie restent dans le cadre (pas de flèche orpheline)", async () => {
+    const sb = build(await prepared());
+    const plans = cameraPlans(sb.scenes, ctxOf(sb));
+    const diagram = sb.generatedDiagrams![0];
+    const { layout, spec } = diagram;
+    let checked = 0;
+    sb.scenes.forEach((scene, si) => {
+      const plan = plans[si];
+      if (scene.visualType !== "generated_diagram" || !plan) return;
+      plan.keys.forEach((key, k) => {
+        const until = plan.keys[k + 1]?.atMs ?? scene.endMs;
+        const settled = key.atMs + Math.min(key.moveMs, (until - key.atMs) * 0.8);
+        for (let t = settled; t < until; t += 100) {
+          const [vx, vy, vw, vh] = cameraViewBox(cameraFrameAt(scene, plan, t), layout).split(" ").map(Number);
+          const ids = new Set(key.focusIds ?? []);
+          for (const e of spec.edges) if (key.focusIds?.includes(e.from) || key.focusIds?.includes(e.to)) [e.from, e.to].forEach((x) => ids.add(x));
+          for (const id of ids) {
+            const b = layout.nodes[id];
+            const inside = b.x >= vx - 1 && b.y >= vy - 1 && b.x + b.w <= vx + vw + 1 && b.y + b.h <= vy + vh + 1;
+            assert.ok(inside, `scène ${si}, ${t} ms : ${id} hors cadre`);
+            checked++;
+          }
+        }
+      });
+    });
+    assert.ok(checked > 20);
+  });
+
+  it("sans contexte (ancien appel), le cadrage historique reste disponible", async () => {
+    const sb = build(await prepared());
+    const plans = cameraPlans(sb.scenes);
+    assert.equal(plans[2]!.keys.length, 1);
   });
 });
 

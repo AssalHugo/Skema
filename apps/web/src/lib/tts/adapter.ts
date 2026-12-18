@@ -1,9 +1,10 @@
 /**
  * Adaptateur TTS : `TTSProvider → { audioBuffer, mimeType, durationMs, wordTimings }`.
  *
- * - `GoogleNeural2Provider` (défaut, validé en S.3) et `GoogleWavenetProvider`
- *   (repli 1) appellent gcp-worker `/tts` : l'authentification Google (compte de
- *   service attaché, ADC) reste dans Cloud Run.
+ * - `GoogleChirp3HdProvider` (défaut : voix expressive, horodatage phrase par
+ *   phrase calculé par le worker), `GoogleNeural2Provider` (validé en S.3, repli
+ *   par défaut) et `GoogleWavenetProvider` appellent gcp-worker `/tts` :
+ *   l'authentification Google (compte de service attaché, ADC) reste dans Cloud Run.
  * - `ScribeAlignedProvider` (repli 2) et `ElevenLabsV4TurboProvider` (premium)
  *   sont désactivés : S.3 n'a pas justifié leur réintroduction.
  * - `synthesizeWithFallback()` bascule sur `TTS_FALLBACK` si la synthèse
@@ -13,7 +14,7 @@
 import "server-only";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
-import { budgetEnv, ttsEnv } from "@/lib/env";
+import { budgetEnv, DEFAULT_NEURAL2_VOICE, ttsEnv } from "@/lib/env";
 import { assertWithinBudget, computeTtsQuotaStatus, monthStartUtc } from "@/lib/ai/budget";
 import type { WordTimestamp } from "@/lib/storyboard/types";
 import { synthesizeSpeech, WorkerError, type TtsResult } from "@/lib/worker/client";
@@ -102,6 +103,11 @@ export class GoogleNeural2Provider extends GoogleCloudTtsProvider {
   readonly id = "google-neural2";
 }
 
+/** Chirp 3 HD : sans `<mark>`, le worker synthétise phrase par phrase et ancre sur le signal. */
+export class GoogleChirp3HdProvider extends GoogleCloudTtsProvider {
+  readonly id = "google-chirp3-hd";
+}
+
 export class GoogleWavenetProvider extends GoogleCloudTtsProvider {
   readonly id = "google-wavenet";
 }
@@ -166,14 +172,30 @@ export function wavenetVoiceFor(voice: string): string {
   return m ? `${m[1]}-Wavenet-${m[2]}` : "fr-FR-Wavenet-F";
 }
 
+export function isChirpVoice(voice: string): boolean {
+  return /-chirp/i.test(voice);
+}
+
+function providerFor(voice: string, markEvery: number, kbps: number): TTSProvider {
+  if (isChirpVoice(voice)) return new GoogleChirp3HdProvider(voice, markEvery, kbps);
+  if (/-wavenet-/i.test(voice)) return new GoogleWavenetProvider(voice, markEvery, kbps);
+  return new GoogleNeural2Provider(voice, markEvery, kbps);
+}
+
 export function getTTSProvider(): TTSProvider {
   const env = ttsEnv();
-  return new GoogleNeural2Provider(env.TTS_VOICE, env.TTS_MARK_EVERY, env.TTS_MP3_KBPS);
+  return providerFor(env.TTS_VOICE, env.TTS_MARK_EVERY, env.TTS_MP3_KBPS);
 }
 
 export function getFallbackProvider(): TTSProvider | null {
   const env = ttsEnv();
   switch (env.TTS_FALLBACK) {
+    case "neural2": {
+      // Inutile de retenter la même famille de voix.
+      if (!isChirpVoice(env.TTS_VOICE) && !env.TTS_FALLBACK_VOICE) return null;
+      const voice = env.TTS_FALLBACK_VOICE ?? DEFAULT_NEURAL2_VOICE;
+      return voice === env.TTS_VOICE ? null : providerFor(voice, env.TTS_MARK_EVERY, env.TTS_MP3_KBPS);
+    }
     case "wavenet":
       return new GoogleWavenetProvider(
         env.TTS_FALLBACK_VOICE ?? wavenetVoiceFor(env.TTS_VOICE),
@@ -209,6 +231,7 @@ export interface TTSOutcome extends TTSResult {
 export async function synthesizeWithFallback(req: TTSRequest, ctx: TTSUsageContext): Promise<TTSOutcome> {
   await assertWithinBudget();
   const providers = [getTTSProvider(), getFallbackProvider()].filter((p): p is TTSProvider => p !== null);
+  const speakingRate = req.speakingRate ?? ttsEnv().TTS_SPEAKING_RATE;
   const attempts: TTSOutcome["attempts"] = [];
   const rejected: { result: TTSResult; index: number }[] = [];
   let costUsd = 0;
@@ -216,7 +239,7 @@ export async function synthesizeWithFallback(req: TTSRequest, ctx: TTSUsageConte
 
   for (const [index, provider] of providers.entries()) {
     try {
-      const result = await provider.synthesize(req);
+      const result = await provider.synthesize({ ...req, speakingRate });
       costUsd += await logTtsUsage(result, ctx);
       attempts.push({ provider: provider.id, voice: provider.voice, verdict: result.verdict });
       if (result.verdict?.ok !== false) return { ...result, costUsd, attempts, usedFallback: index > 0 };

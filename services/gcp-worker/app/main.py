@@ -5,7 +5,7 @@ Phase 1 (ingestion) :
 - POST /crop-bboxes : découpe des schémas en WebP (< 100 Ko) + métrique `cut_text` ;
 - POST /pptx-to-pdf : conversion LibreOffice headless.
 Phase 2 (capsules générées) :
-- POST /tts : Google Cloud TTS v1beta1 + <mark>, MP3 et horodatage par mot
+- POST /tts : Google Cloud TTS (Neural2 + <mark>, ou Chirp 3 HD phrase par phrase), MP3 et horodatage par mot
   (auth par le compte de service attaché au service Cloud Run, via ADC : aucune clé JSON) ;
 - POST /page-text : texte de quelques pages (ancrage du script dans le cours).
 
@@ -70,7 +70,7 @@ def info() -> dict:
         "pillow": PIL.__version__,
         "ffmpeg": shutil.which("ffmpeg") is not None,
         "libreoffice": office.soffice_binary() is not None,
-        "tts_voice": os.environ.get("TTS_VOICE", "fr-FR-Neural2-F"),
+        "tts_voice": os.environ.get("TTS_VOICE", "fr-FR-Chirp3-HD-Laomedeia"),
     }
 
 
@@ -298,7 +298,7 @@ class TtsUnit(BaseModel):
 class TtsRequest(BaseModel):
     units: list[TtsUnit] = Field(min_length=1, max_length=2000)
     voice: str = Field(
-        default_factory=lambda: os.environ.get("TTS_VOICE", "fr-FR-Neural2-F"),
+        default_factory=lambda: os.environ.get("TTS_VOICE", "fr-FR-Chirp3-HD-Laomedeia"),
         pattern=r"^[a-z]{2,3}-[A-Z]{2}-[\w-]+$",
     )
     language_code: str | None = Field(None, pattern=r"^[a-z]{2,3}-[A-Z]{2}$")

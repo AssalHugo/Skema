@@ -85,15 +85,22 @@ export const ingestEnv = lazy(
   }),
 );
 
+export const DEFAULT_TTS_VOICE = "fr-FR-Chirp3-HD-Laomedeia";
+export const DEFAULT_NEURAL2_VOICE = "fr-FR-Neural2-F";
+
 export const ttsEnv = lazy(
   z.object({
-    // Voix par défaut (validée en S.3) ; tous les appels passent par gcp-worker /tts.
-    TTS_VOICE: emptyToUndefined(z.string().regex(/^[a-z]{2,3}-[A-Z]{2}-[\w-]+$/).default("fr-FR-Neural2-F")),
-    // Une mark par mot affiché : l'interpolation (4) a échoué en S.3.
+    // Voix par défaut : Chirp 3 HD (expressive, horodatage phrase par phrase côté worker).
+    // Une voix Neural2 (fr-FR-Neural2-F, validée en S.3) reste possible : horodatage par <mark>.
+    TTS_VOICE: emptyToUndefined(z.string().regex(/^[a-z]{2,3}-[A-Z]{2}-[\w-]+$/).default(DEFAULT_TTS_VOICE)),
+    // Débit de parole (1 = naturel). Chirp 3 HD et Neural2 l'acceptent tous deux.
+    TTS_SPEAKING_RATE: emptyToUndefined(z.coerce.number().min(0.75).max(1.5).default(1)),
+    // Neural2 seulement : une mark par mot affiché (l'interpolation (4) a échoué en S.3).
     TTS_MARK_EVERY: emptyToUndefined(z.coerce.number().int().min(1).max(10).default(1)),
-    // Repli utilisé seulement si la synthèse principale échoue ou rate les seuils de S.3.
-    TTS_FALLBACK: emptyToUndefined(z.enum(["none", "wavenet", "scribe"]).default("none")),
-    // Facultatif : voix du repli WaveNet (défaut : même lettre que TTS_VOICE).
+    // Repli utilisé seulement si la synthèse principale échoue ou rate ses seuils.
+    // neural2 : ignoré si la voix principale est déjà une Neural2.
+    TTS_FALLBACK: emptyToUndefined(z.enum(["none", "neural2", "wavenet", "scribe"]).default("neural2")),
+    // Facultatif : voix du repli (défaut : fr-FR-Neural2-F, ou WaveNet de même lettre).
     TTS_FALLBACK_VOICE: emptyToUndefined(z.string().regex(/^[a-z]{2,3}-[A-Z]{2}-[\w-]+$/).optional()),
     TTS_MP3_KBPS: emptyToUndefined(z.coerce.number().int().min(32).max(128).default(64)),
     ELEVENLABS_API_KEY: emptyToUndefined(z.string().min(1).optional()),

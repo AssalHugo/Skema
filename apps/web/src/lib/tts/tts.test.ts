@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { wavenetVoiceFor } from "./adapter";
+import { isChirpVoice, wavenetVoiceFor } from "./adapter";
 import { ttsListCostUsd, ttsMarginalCostUsd, voiceFamily } from "./pricing";
 
 describe("pricing TTS", () => {
@@ -22,5 +22,13 @@ describe("repli WaveNet", () => {
   it("garde la lettre de la voix principale", () => {
     assert.equal(wavenetVoiceFor("fr-FR-Neural2-G"), "fr-FR-Wavenet-G");
     assert.equal(wavenetVoiceFor("voix-inconnue"), "fr-FR-Wavenet-F");
+  });
+});
+
+describe("voix Chirp 3 HD", () => {
+  it("est reconnue (horodatage phrase par phrase côté worker)", () => {
+    assert.equal(isChirpVoice("fr-FR-Chirp3-HD-Laomedeia"), true);
+    assert.equal(isChirpVoice("fr-FR-Neural2-F"), false);
+    assert.equal(wavenetVoiceFor("fr-FR-Chirp3-HD-Laomedeia"), "fr-FR-Wavenet-F");
   });
 });

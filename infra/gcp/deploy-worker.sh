@@ -8,7 +8,7 @@ set -euo pipefail
 : "${PROJECT_ID:?PROJECT_ID requis}"
 REGION="${REGION:-europe-west1}"
 SERVICE="${SERVICE:-gcp-worker}"
-TTS_VOICE="${TTS_VOICE:-fr-FR-Neural2-F}"
+TTS_VOICE="${TTS_VOICE:-fr-FR-Chirp3-HD-Laomedeia}"
 # Hôtes autorisés pour les URL pré-signées (lecture/écriture R2), un seul suffixe
 # ou plusieurs séparés par « ; » (ex. "r2.cloudflarestorage.com;files.exemple.fr").
 ALLOWED_URL_HOSTS="${ALLOWED_URL_HOSTS:-r2.cloudflarestorage.com}"

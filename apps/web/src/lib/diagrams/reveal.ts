@@ -204,3 +204,60 @@ export function computeReveal(
   for (const e of spec.edges) edges[edgeKey(e.from, e.to)] = Math.max(nodes[e.from] ?? 0, nodes[e.to] ?? 0);
   return { nodes, edges };
 }
+
+export interface NodeMention {
+  nodeId: string;
+  /** Index du premier mot de la mention dans `wordTimings`. */
+  word: number;
+  startMs: number;
+}
+
+/**
+ * Toutes les mentions des nœuds dans la plage de mots [startWord, endWord[ :
+ * libellé complet, sinon sans parenthèses, sinon mot distinctif (≥ 5 lettres).
+ * Sert à la caméra et au spotlight, qui suivent ce qui est dit (pas seulement
+ * la première apparition). Triées par instant.
+ */
+export function nodeMentions(
+  spec: Pick<DiagramSpec, "nodes">,
+  wordTimings: readonly WordTimestamp[],
+  startWord: number,
+  endWord: number,
+): NodeMention[] {
+  const flat: { token: string; word: number }[] = [];
+  for (let i = Math.max(0, startWord); i < Math.min(endWord, wordTimings.length); i++) {
+    for (const t of labelTokens(wordTimings[i].word)) flat.push({ token: t, word: i });
+  }
+  const tokens = flat.map((f) => f.token);
+  const taken = new Set<number>();
+  const out: NodeMention[] = [];
+  const collect = (nodeId: string, want: string[]): boolean => {
+    let hit = false;
+    let from = 0;
+    while (want.length) {
+      const at = findTokens(tokens, want, from, tokens.length);
+      if (at < 0) break;
+      const range = Array.from({ length: want.length }, (_, k) => at + k);
+      if (!range.some((k) => taken.has(k))) {
+        range.forEach((k) => taken.add(k));
+        const word = flat[at].word;
+        out.push({ nodeId, word, startMs: wordTimings[word].startMs });
+        hit = true;
+      }
+      from = at + 1;
+    }
+    return hit;
+  };
+  // Libellés les plus longs d'abord : « ADN polymérase » avant « ADN ».
+  const nodes = [...spec.nodes].sort((a, b) => labelTokens(b.label).length - labelTokens(a.label).length);
+  for (const n of nodes) {
+    if (collect(n.id, labelTokens(n.label))) continue;
+    const stripped = n.label.replace(/\([^)]*\)/g, " ").trim();
+    if (stripped && stripped !== n.label && collect(n.id, labelTokens(stripped))) continue;
+    const distinctive = labelTokens(stripped || n.label)
+      .filter((t) => t.length >= 5 && !STOPWORDS.has(t))
+      .sort((a, b) => b.length - a.length);
+    for (const kw of distinctive) if (collect(n.id, [kw])) break;
+  }
+  return out.sort((a, b) => a.word - b.word);
+}

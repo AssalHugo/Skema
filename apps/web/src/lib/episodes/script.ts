@@ -54,9 +54,15 @@ const Scene = z.object({
   camera: z
     .object({
       fromScale: z.number().describe("Zoom de départ, 1 à 1,3"),
-      toScale: z.number().describe("Zoom d'arrivée, 1 à 2,5"),
+      toScale: z.number().describe("Zoom d'arrivée, 1 à 2,5 (ignoré si focusBox est fourni)"),
       focusX: z.number().describe("Centre de la zone commentée, % de la largeur du schéma (0 = bord gauche)"),
       focusY: z.number().describe("Centre de la zone commentée, % de la hauteur du schéma (0 = haut)"),
+      focusBox: z
+        .array(z.number())
+        .nullish()
+        .describe(
+          "Boîte englobante [ymin, xmin, ymax, xmax] (0 à 1000) de TOUTE la zone commentée pendant la scène sur l'image jointe : les éléments cités, leurs libellés et ce que relient leurs flèches ; null pour une illustration",
+        ),
     })
     .nullable()
     .describe("Mouvement de caméra sur le schéma ou l'illustration (visualType = diagram ou illustration), sinon null"),
@@ -208,6 +214,7 @@ Narration :
 - ${SCRIPT_WORDS.min} à ${SCRIPT_WORDS.max} mots AU TOTAL (environ 65 à 85 secondes), répartis en ${SCENES.min} à ${SCENES.max} scènes ;
 - scène 1 = accroche : sa PREMIÈRE PHRASE fait 12 mots au plus (dite en moins de 5 secondes) et pose une question ou un fait marquant ;
 - phrases courtes, style oral, tutoiement ; une idée par scène ; terminer par la phrase-clé à retenir ;
+- ton vivant de prof passionné, jamais récité : varie la longueur des phrases (une très courte après une longue), pose des questions (« Et pourquoi ? »), marque les surprises et les contrastes (« Sauf que… », « Et là, tout change. »), interpelle (« Imagine… », « Retiens bien ça. ») ; la ponctuation guide l'intonation de la voix de synthèse : points d'interrogation et d'exclamation bienvenus, sans en abuser ;
 - texte brut uniquement : pas de SSML, de markdown, d'émoji ni de parenthèses explicatives.
 
 Annotation de prononciation OBLIGATOIRE dans la narration — syntaxe [affiché|prononcé] :
@@ -220,7 +227,7 @@ Annotation de prononciation OBLIGATOIRE dans la narration — syntaxe [affiché|
 - les mots courants ne sont pas annotés.
 
 Visuels de chaque scène :
-- diagram : diagramRef = une référence de la liste ; camera pointe la zone du schéma commentée à ce moment (focusX/focusY en % depuis le coin haut gauche, fromScale 1 à 1,3, toScale 1 à 2,5) ; calloutLabel nomme l'élément montré ;
+- diagram : diagramRef = une référence de la liste ; camera.focusBox = boîte englobante [ymin, xmin, ymax, xmax] (coordonnées 0 à 1000 de l'image jointe) de TOUTE la zone dont parle la narration de la scène — chaque élément cité avec son libellé, et les deux extrémités de chaque flèche évoquée (jamais une flèche seule ni un fragment : on doit comprendre ce qui est relié à quoi) ; si la scène parcourt tout le schéma, la boîte couvre tout le schéma ; renseigne aussi focusX/focusY (centre de la boîte en %), fromScale 1 et toScale 1 à 1,8 ; calloutLabel nomme l'élément montré ;
 - generated_diagram : schéma 2D construit à partir de la STRUCTURE que tu décris dans generatedDiagrams (voir ci-dessous) ; generatedDiagramRef = sa référence (G1, G2) ; focusNodeId = l'id du nœud commenté à ce moment, ou null pour la vue d'ensemble ;
 - micro_scene : micro-animation SVG paramétrique (style 3Blue1Brown / Brilliant) pour les phénomènes physiques, atomiques, ondulatoires ou probabilistes — renseigner microScene { preset, theme?, accentLabel?, primaryValue?, secondaryValue?, stepCount? (2..6) } avec un preset parmi :
   • atom_zoom : zoom de l'atome (nuage électronique) vers le noyau dense (ex. 99,9 % de la masse dans 10⁻¹⁴ m) ;

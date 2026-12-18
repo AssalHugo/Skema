@@ -6,6 +6,7 @@ import { IconPlay, IconRefresh, IconVolume } from "@/components/ui/icons";
 import { resolveDiagramPalette } from "@/lib/diagrams/themes";
 import type { GeneratedFeedItem, ProgressUpdate } from "@/lib/feed/types";
 import {
+  cameraFocusAt,
   cameraFrameAt,
   cameraPlans,
   cameraTransform,
@@ -16,18 +17,22 @@ import {
   indexAt,
   renderKey,
   sceneProgress,
+  SEEK_STEP_MS,
   SmoothClock,
   watchedPct,
 } from "@/lib/player/timeline";
 import { DynamicCaptions } from "./DynamicCaptions";
 import { PlayerHeader } from "./PlayerHeader";
+import { ProgressScrubber } from "./ProgressScrubber";
 import { QuizOverlay } from "./QuizOverlay";
 import { SceneVisual } from "./SceneVisual";
 
 /**
  * Lecteur Live Web Rendering d'une capsule générée : le `<audio>` partagé du
  * feed est l'horloge (boucle rAF sur `currentTime`), le storyboard est rendu
- * en DOM (schéma + caméra, sous-titres karaoké, quiz final).
+ * en DOM (schéma + caméra, sous-titres karaoké, quiz final). La barre de
+ * progression se déplace au doigt (avancer / reculer, aperçu en direct) ; les
+ * flèches gauche / droite sautent de 5 s sur ordinateur.
  */
 export function LiveCapsulePlayer({
   item,
@@ -62,6 +67,10 @@ export function LiveCapsulePlayer({
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
   const [audioError, setAudioError] = useState<"blocked" | "failed" | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  /** Lecture en cours au moment où le doigt s'est posé sur la barre (reprise au relâcher). */
+  const resumeAfterScrubRef = useRef(false);
+  const scrubbingRef = useRef(false);
   const maxTimeRef = useRef(0);
   const lastReportedPctRef = useRef(item.progress?.watchedPct ?? 0);
   /** Temps lissé de l'image courante (peinture directe, sans re-rendu). */
@@ -71,7 +80,10 @@ export function LiveCapsulePlayer({
   const cameraElRef = useRef<HTMLImageElement | SVGSVGElement | null>(null);
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  const plans = useMemo(() => cameraPlans(sb.scenes), [sb.scenes]);
+  const plans = useMemo(
+    () => cameraPlans(sb.scenes, { generatedDiagrams: sb.generatedDiagrams, wordTimings: sb.wordTimings }),
+    [sb.scenes, sb.generatedDiagrams, sb.wordTimings],
+  );
 
   /** Peint la caméra du schéma et la barre de progression pour l'instant t. */
   const paint = useCallback(
@@ -158,6 +170,8 @@ export function LiveCapsulePlayer({
     const onPause = () => {
       if (cancelled) return;
       setPlaying(false);
+      // Pendant un glissement, l'image suit le doigt, pas l'audio.
+      if (scrubbingRef.current) return;
       clock.reset(audio.currentTime * 1000);
       showTime(audio.currentTime * 1000);
     };
@@ -197,8 +211,10 @@ export function LiveCapsulePlayer({
       audio.removeEventListener("ended", onEnded);
       window.removeEventListener("pagehide", flushProgress);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      scrubbingRef.current = false;
       audio.pause();
       setPlaying(false);
+      setScrubbing(false);
       setAudioError(null);
       setEnded(false);
       clock.reset(0);
@@ -224,10 +240,13 @@ export function LiveCapsulePlayer({
     if (!active || !playing || !audio) return;
     clock.reset(audio.currentTime * 1000);
     let frame = 0;
+    let prevT = audio.currentTime * 1000;
     const loop = (now: number) => {
       const t = Math.min(sb.totalDurationMs, clock.sample(audio.currentTime * 1000, now, audio.playbackRate));
       timeRef.current = t;
-      maxTimeRef.current = Math.max(maxTimeRef.current, t);
+      // Seul le temps réellement écouté compte : un saut en avant ne vaut pas visionnage.
+      if (t - prevT >= 0 && t - prevT < 1000) maxTimeRef.current = Math.max(maxTimeRef.current, t);
+      prevT = t;
       paint(t);
       const key = renderKey(sb, t);
       if (key !== renderKeyRef.current) {
@@ -252,6 +271,68 @@ export function LiveCapsulePlayer({
     else audio.pause();
   }
 
+  /** Place la lecture à t (ms) : audio, horloge, image et sous-titres. */
+  const seekTo = useCallback(
+    (t: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      const target = Math.min(Math.max(0, t), Math.max(0, sb.totalDurationMs - 50));
+      audio.currentTime = target / 1000;
+      clock.reset(target);
+      showTime(target);
+      paint(target);
+    },
+    [audioRef, clock, paint, sb.totalDurationMs, showTime],
+  );
+
+  function scrubStart(t: number) {
+    const audio = audioRef.current;
+    if (!audio || !active || ended) return;
+    scrubbingRef.current = true;
+    setScrubbing(true);
+    resumeAfterScrubRef.current = !audio.paused;
+    if (!audio.paused) audio.pause();
+    showTime(t);
+    paint(t);
+  }
+
+  function scrubMove(t: number) {
+    if (!scrubbingRef.current) return;
+    // Aperçu instantané : le rendu (schéma, caméra, sous-titres) est une fonction pure de t.
+    timeRef.current = t;
+    paint(t);
+    const key = renderKey(sb, t);
+    if (key !== renderKeyRef.current) {
+      renderKeyRef.current = key;
+      setTimeMs(t);
+    }
+  }
+
+  function scrubEnd(t: number) {
+    if (!scrubbingRef.current) return;
+    scrubbingRef.current = false;
+    setScrubbing(false);
+    seekTo(t);
+    const audio = audioRef.current;
+    if (audio && resumeAfterScrubRef.current) audio.play().catch(handlePlayError);
+  }
+
+  // Flèches gauche / droite : ±5 s (la carte active seulement).
+  useEffect(() => {
+    if (!active || !started) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select")) return;
+      const audio = audioRef.current;
+      if (!audio || audio.ended) return;
+      e.preventDefault();
+      seekTo(audio.currentTime * 1000 + (e.key === "ArrowLeft" ? -SEEK_STEP_MS : SEEK_STEP_MS));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, started, audioRef, seekTo]);
+
   function replay() {
     const audio = audioRef.current;
     if (!audio) return;
@@ -275,7 +356,7 @@ export function LiveCapsulePlayer({
     ? resolveDiagramPalette(generatedDiagram.spec).ambientRadial
     : "radial-gradient(120% 80% at 50% 0%, #1A1D26 0%, #0D0F15 60%)";
   const showHook = hookVisible(sb.hookEndMs, timeMs);
-  const paused = started && active && !playing && !ended && !audioError;
+  const paused = started && active && !playing && !ended && !audioError && !scrubbing;
 
   return (
     <div
@@ -329,6 +410,7 @@ export function LiveCapsulePlayer({
               oversample={plan?.oversample ?? 1}
               generatedDiagram={generatedDiagram}
               frame={plan ? cameraFrameAt(scene, plan, timeMs) : undefined}
+              focusNodeIds={cameraFocusAt(plan, timeMs)}
               instanceId={item.episodeId}
               hookTitle={showHook ? sb.hookTitle : undefined}
             />
@@ -339,20 +421,18 @@ export function LiveCapsulePlayer({
       {/* Sous-titres et progression par scène */}
       <div className="relative z-10 flex flex-col gap-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
         <DynamicCaptions storyboard={sb} timeMs={timeMs} />
-        <div className="flex gap-1 px-4" aria-hidden>
-          {sb.scenes.map((s, i) => (
-            <div key={s.id} className="h-1 overflow-hidden rounded-full bg-white/15" style={{ flexGrow: Math.max(1, s.endMs - s.startMs) }}>
-              {/* Remplissage peint à chaque image par `paint()` */}
-              <div
-                ref={(el) => {
-                  barRefs.current[i] = el;
-                }}
-                className={`h-full origin-left rounded-full will-change-transform ${i === sceneIndex ? "bg-player-highlight" : "bg-white"}`}
-                style={{ transform: "scaleX(0)" }}
-              />
-            </div>
-          ))}
-        </div>
+        <ProgressScrubber
+          scenes={sb.scenes}
+          totalMs={sb.totalDurationMs}
+          sceneIndex={sceneIndex}
+          timeMs={timeMs}
+          scrubbing={scrubbing}
+          expanded={scrubbing || paused}
+          barRefs={barRefs}
+          onScrubStart={scrubStart}
+          onScrub={scrubMove}
+          onScrubEnd={scrubEnd}
+        />
       </div>
 
       <AnimatePresence>

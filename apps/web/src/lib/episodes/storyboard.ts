@@ -18,6 +18,7 @@ import type {
   VisualType,
   WordTimestamp,
 } from "@/lib/storyboard/types";
+import { diagramContentBox } from "@/lib/player/timeline";
 import { countWords, displayText, toSsml } from "@/lib/tts/ssml";
 import { annotatedScript, type EpisodeScript } from "./script";
 
@@ -119,8 +120,49 @@ function label(text: string | null | undefined, max: number): string | undefined
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
 }
 
-export function normalizeCamera(c: EpisodeScript["scenes"][number]["camera"]): CameraMotion {
+/** Zoom maximal d'un cadrage calculé depuis une boîte englobante (contexte conservé). */
+export const BOX_MAX_SCALE = 1.8;
+/** Marge autour de la boîte (part de sa taille, de chaque côté). */
+const BOX_PADDING = 0.12;
+
+/**
+ * Cadrage d'un schéma du cours depuis une boîte [ymin, xmin, ymax, xmax] (0..1000,
+ * format natif de détection de Gemini) : la zone entière tient à l'écran, marge
+ * comprise ; null si la boîte est invalide.
+ */
+export function cameraFromBox(
+  boxIn: readonly number[] | null | undefined,
+  width?: number,
+  height?: number,
+  fromScale = 1,
+): CameraMotion | null {
+  if (!boxIn || boxIn.length !== 4 || boxIn.some((v) => !Number.isFinite(v))) return null;
+  const [y1, x1, y2, x2] = boxIn.map((v) => clamp(v, 0, 1000) / 1000);
+  const [left, right] = x1 <= x2 ? [x1, x2] : [x2, x1];
+  const [top, bottom] = y1 <= y2 ? [y1, y2] : [y2, y1];
+  const bw = right - left;
+  const bh = bottom - top;
+  if (bw < 0.02 || bh < 0.02) return null;
+  const content = diagramContentBox(width, height);
+  const pw = Math.min(1, bw * (1 + 2 * BOX_PADDING));
+  const ph = Math.min(1, bh * (1 + 2 * BOX_PADDING));
+  // Au zoom s, on voit 1 / (s × cw) de la largeur du schéma (idem en hauteur).
+  const scale = clamp(Math.min(1 / (content.cw * pw), 1 / (content.ch * ph)), 1, BOX_MAX_SCALE);
+  return {
+    fromScale: round2(clamp(Math.min(fromScale, scale), 1, 1.3)),
+    toScale: round2(scale),
+    focusX: round2(((left + right) / 2) * 100),
+    focusY: round2(((top + bottom) / 2) * 100),
+  };
+}
+
+export function normalizeCamera(
+  c: EpisodeScript["scenes"][number]["camera"],
+  dims?: { width?: number; height?: number },
+): CameraMotion {
   if (!c) return DEFAULT_CAMERA;
+  const fromBox = cameraFromBox(c.focusBox, dims?.width, dims?.height, c.fromScale);
+  if (fromBox) return fromBox;
   return {
     fromScale: round2(clamp(c.fromScale, 1, 3)),
     toScale: round2(clamp(c.toScale, 1, 3)),
@@ -272,7 +314,7 @@ export function buildStoryboard(input: BuildStoryboardInput): GeneratedStoryboar
         diagramUrl: diagram.url,
         diagramWidth: diagram.width,
         diagramHeight: diagram.height,
-        cameraMotion: normalizeCamera(s.camera),
+        cameraMotion: normalizeCamera(s.camera, diagram),
       });
     }
     if (visualType === "illustration" && illustration) {

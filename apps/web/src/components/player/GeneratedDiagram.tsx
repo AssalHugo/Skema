@@ -203,7 +203,8 @@ function tokenizeFormula(formula: string, nodes: DiagramSpec["nodes"]): { text: 
  *
  * - palette thématique adaptée à la discipline (jamais bloquée sur du vert) ;
  * - fond éditorial (dégradé radial + grille de points) ;
- * - squelette fantôme avant apparition, rebond doux à l'entrée, spotlight sur `focusNodeId` ;
+ * - squelette fantôme avant apparition, rebond doux à l'entrée, spotlight sur les nœuds commentés
+ *   (`focusNodeIds`, qui suivent la narration) sans estomper ce qu'ils relient ;
  * - coudes arrondis `Q`, vrais arcs `A` (`cycle`), liens typés (`inhibit` ⊣, `reversible` ⇄, `transport`),
  *   badges numérotés (`stages`), médaillon bilan central (`cycle`), légende auto des groupes.
  */
@@ -212,13 +213,17 @@ export function GeneratedDiagram({
   tMs,
   frame = OVERVIEW,
   focusNodeId,
+  focusNodeIds,
   svgRef,
   idPrefix = "gd",
 }: {
   diagram: Diagram;
   tMs: number;
   frame?: CameraFrame;
+  /** Nœud commenté (rétrocompatibilité ; `focusNodeIds` prime). */
   focusNodeId?: string;
+  /** Nœuds commentés à cet instant (suivent la narration). */
+  focusNodeIds?: readonly string[];
   svgRef?: Ref<SVGSVGElement>;
   /** Préfixe des `id` SVG internes (gradients, marqueurs, filtres), unique par instance montée. */
   idPrefix?: string;
@@ -234,7 +239,14 @@ export function GeneratedDiagram({
   const glowId = `${idPrefix}-glow`;
   const shadowId = `${idPrefix}-shadow`;
 
-  const hasFocus = Boolean(focusNodeId && layout.nodes[focusNodeId]);
+  const focusSet = new Set((focusNodeIds ?? (focusNodeId ? [focusNodeId] : [])).filter((id) => layout.nodes[id]));
+  const hasFocus = focusSet.size > 0;
+  // Voisins des nœuds commentés : cadrés par la caméra, ils ne sont pas estompés (on voit ce qui est relié).
+  const contextSet = new Set<string>();
+  for (const e of spec.edges) {
+    if (focusSet.has(e.from)) contextSet.add(e.to);
+    if (focusSet.has(e.to)) contextSet.add(e.from);
+  }
   const compartments = layout.compartments
     ? Object.entries(layout.compartments).sort(([, a], [, b]) => a.depth - b.depth)
     : [];
@@ -335,7 +347,7 @@ export function GeneratedDiagram({
             if (!box) return null;
             const p = revealProgress(reveal.nodes[n.id], tMs);
             const col = byNode[n.id]?.color ?? palette.accent;
-            const focused = n.id === focusNodeId;
+            const focused = focusSet.has(n.id);
             const x1 = r2(box.x + box.w / 2);
             const y1 = r2(layout.formula!.y + layout.formula!.h);
             const y2 = r2(box.y);
@@ -384,7 +396,7 @@ export function GeneratedDiagram({
               }
               const p = revealProgress(reveal.nodes[tok.nodeId], tMs);
               const col = byNode[tok.nodeId]?.color ?? palette.accent;
-              const focused = tok.nodeId === focusNodeId;
+              const focused = focusSet.has(tok.nodeId);
               return (
                 <tspan
                   key={idx}
@@ -417,7 +429,7 @@ export function GeneratedDiagram({
             if (!box) return null;
             const p = revealProgress(reveal.nodes[tick.nodeId], tMs);
             const col = byNode[tick.nodeId]?.color ?? palette.accent;
-            const focused = tick.nodeId === focusNodeId;
+            const focused = focusSet.has(tick.nodeId);
             return (
               <g key={`tick-${tick.nodeId}`}>
                 <line
@@ -584,7 +596,7 @@ export function GeneratedDiagram({
         if (!geo || geo.points.length < 2) return null;
         const d = buildEdgePath(geo);
         const p = revealProgress(reveal.edges[key], tMs);
-        const isFocusedEdge = Boolean(hasFocus && (e.from === focusNodeId || e.to === focusNodeId));
+        const isFocusedEdge = hasFocus && (focusSet.has(e.from) || focusSet.has(e.to));
         const dimFactor = hasFocus && !isFocusedEdge ? 0.42 : 1;
 
         const isInhibit = e.kind === "inhibit";
@@ -687,8 +699,8 @@ export function GeneratedDiagram({
         const info = byNode[n.id];
         const color = info?.color ?? palette.accent;
         const gIdx = info?.groupIndex ?? 0;
-        const focused = n.id === focusNodeId;
-        const dimmed = hasFocus && !focused;
+        const focused = focusSet.has(n.id);
+        const dimmed = hasFocus && !focused && !contextSet.has(n.id);
 
         const cx = box.x + box.w / 2;
         const cy = box.y + box.h / 2;
