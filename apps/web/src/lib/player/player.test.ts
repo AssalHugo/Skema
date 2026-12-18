@@ -9,13 +9,16 @@ import {
   cameraPlans,
   captionAt,
   comparisonItemOrder,
+  COURSE_MAX_SCALE,
   diagramContentBox,
   diagramOversample,
   easeInOut,
   indexAt,
   mountedWindow,
   nextRate,
+  OVERVIEW_HOLD_MS,
   renderKey,
+  scrubTimeAt,
   sceneProgress,
   SmoothClock,
   watchedPct,
@@ -172,7 +175,7 @@ describe("caméra continue", () => {
     const end1 = cameraFrameAt(scenes[0], plans[0]!, 5000);
     const start2 = cameraFrameAt(scenes[1], plans[1]!, 5000);
     assert.deepEqual(start2, end1);
-    assert.ok(end1.scale > 1.9, "la scène 1 finit zoomée");
+    assert.ok(end1.scale > COURSE_MAX_SCALE - 0.01, "la scène 1 finit zoomée");
   });
 
   it("repart du plan d'origine après une scène sans schéma", () => {
@@ -191,16 +194,24 @@ describe("caméra continue", () => {
     }
   });
 
-  it("travelling puis dérive lente", () => {
-    const atMove = cameraFrameAt(scenes[0], plans[0]!, plans[0]!.moveMs);
-    assert.equal(atMove.scale, 2);
+  it("vue d'ensemble tenue, puis travelling borné, puis dérive lente", () => {
+    const [hold, move] = plans[0]!.keys;
+    assert.equal(hold.atMs, 0);
+    assert.equal(move.atMs, OVERVIEW_HOLD_MS);
+    assert.equal(cameraFrameAt(scenes[0], plans[0]!, OVERVIEW_HOLD_MS - 10).scale, 1, "schéma entier d'abord");
+    const atMove = cameraFrameAt(scenes[0], plans[0]!, OVERVIEW_HOLD_MS + move.moveMs);
+    assert.equal(atMove.scale, COURSE_MAX_SCALE, "zoom 2 ramené au plafond des schémas du cours");
     assert.ok(cameraFrameAt(scenes[0], plans[0]!, 5000).scale > atMove.scale);
   });
 
+  it("pas de vue d'ensemble répétée quand la scène suivante continue sur le même schéma", () => {
+    assert.equal(plans[1]!.keys.length, 1);
+  });
+
   it("sur-échantillonnage borné à 2 et précalculé dans le plan", () => {
-    assert.equal(diagramOversample(scenes, "/a.webp"), 2);
+    assert.equal(diagramOversample(scenes, "/a.webp"), COURSE_MAX_SCALE * 1.05, "zoom plafonné : image moins lourde");
     assert.equal(diagramOversample(scenes, "/b.webp"), 1.05);
-    assert.equal(plans[0]!.oversample, 2);
+    assert.equal(plans[0]!.oversample, COURSE_MAX_SCALE * 1.05);
   });
 });
 
@@ -274,5 +285,28 @@ describe("cadrage sur un schéma paysage dans un panneau carré", () => {
   it("schéma qui ne remplit pas l'axe : reste centré", () => {
     const f = cameraAt({ fromScale: 1.2, toScale: 1.2, focusX: 50, focusY: 10 }, 1, box);
     assert.equal(f.translateY, 0);
+  });
+});
+
+describe("barre de progression déplaçable", () => {
+  const scenes = [
+    { startMs: 0, endMs: 4000 },
+    { startMs: 4000, endMs: 10000 },
+  ];
+  // Deux segments : [0, 100] et [104, 254] px (4 px d'espace).
+  const rects = [
+    { left: 0, right: 100 },
+    { left: 104, right: 254 },
+  ];
+
+  it("la position dans le segment donne la position dans la scène", () => {
+    assert.equal(scrubTimeAt(scenes, rects, 50, 10000), 2000);
+    assert.equal(scrubTimeAt(scenes, rects, 104 + 75, 10000), 7000);
+  });
+
+  it("bornée : avant la barre = début, après = fin, espace = segment le plus proche", () => {
+    assert.equal(scrubTimeAt(scenes, rects, -40, 10000), 0);
+    assert.equal(scrubTimeAt(scenes, rects, 400, 10000), 9999);
+    assert.equal(scrubTimeAt(scenes, rects, 101, 10000), 4000);
   });
 });

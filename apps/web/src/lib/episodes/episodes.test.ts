@@ -3,7 +3,17 @@ import { describe, it } from "node:test";
 import { toGeminiJsonSchema } from "@/lib/ai/gemini";
 import { toSsmlUnits } from "@/lib/tts/ssml";
 import { EpisodeScript, annotatedScript, scriptPrompt, scriptWordCount } from "./script";
-import { buildDisplaySegments, buildStoryboard, clipHighlight, fallbackHighlight, normalizeCamera, sceneWordRanges, shuffleQuiz } from "./storyboard";
+import {
+  BOX_MAX_SCALE,
+  buildDisplaySegments,
+  buildStoryboard,
+  cameraFromBox,
+  clipHighlight,
+  fallbackHighlight,
+  normalizeCamera,
+  sceneWordRanges,
+  shuffleQuiz,
+} from "./storyboard";
 
 const words = (n: number, prefix = "mot") => Array.from({ length: n }, (_, i) => `${prefix}${i}`).join(" ");
 
@@ -332,5 +342,35 @@ describe("toGeminiJsonSchema", () => {
     const serialized = JSON.stringify(toGeminiJsonSchema(EpisodeScript));
     assert.doesNotMatch(serialized, /"(minItems|maxItems)"/);
     assert.doesNotMatch(serialized, /-9007199254740991|9007199254740991/);
+  });
+});
+
+describe("cadrage des schémas du cours par boîte englobante", () => {
+  it("centre sur la boîte et zoome juste assez pour la montrer en entier", () => {
+    // Boîte [ymin, xmin, ymax, xmax] : quart haut gauche d'un schéma carré.
+    const cam = cameraFromBox([0, 0, 500, 500], 1000, 1000)!;
+    assert.equal(cam.focusX, 25);
+    assert.equal(cam.focusY, 25);
+    assert.ok(cam.toScale > 1.4 && cam.toScale <= BOX_MAX_SCALE, `zoom ${cam.toScale}`);
+  });
+
+  it("petite boîte : zoom plafonné (on garde le contexte)", () => {
+    assert.equal(cameraFromBox([480, 480, 520, 520], 1000, 1000)!.toScale, BOX_MAX_SCALE);
+  });
+
+  it("boîte qui couvre tout le schéma : pas de zoom", () => {
+    assert.equal(cameraFromBox([0, 0, 1000, 1000], 1000, 1000)!.toScale, 1);
+  });
+
+  it("boîte invalide → repli sur focusX / focusY", () => {
+    assert.equal(cameraFromBox([1, 2, 3], 100, 100), null);
+    const cam = normalizeCamera({ fromScale: 1, toScale: 2, focusX: 30, focusY: 60, focusBox: [10, 10, 10, 10] });
+    assert.deepEqual(cam, { fromScale: 1, toScale: 2, focusX: 30, focusY: 60 });
+  });
+
+  it("boîte valide prioritaire sur le point estimé", () => {
+    const cam = normalizeCamera({ fromScale: 1, toScale: 2.5, focusX: 90, focusY: 90, focusBox: [0, 0, 1000, 500] }, { width: 1000, height: 1000 });
+    assert.equal(cam.focusX, 25);
+    assert.ok(cam.toScale < 2.5);
   });
 });

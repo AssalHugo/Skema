@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useToast } from "@/components/ui/toast";
 import type { EpisodeForUser } from "@/lib/episodes/queries";
-import { cameraFrameAt, cameraPlans, findGeneratedDiagram, indexAt } from "@/lib/player/timeline";
+import { cameraFocusAt, cameraFrameAt, cameraPlans, findGeneratedDiagram, indexAt } from "@/lib/player/timeline";
 import type { GeneratedStoryboard, StoryboardScene } from "@/lib/storyboard/types";
 import { duration, fr, NBSP, rateLabel } from "@/lib/ui/fr";
 import { Quiz } from "./quiz-card";
@@ -43,7 +43,10 @@ export function EpisodePreview({ episode, isDev }: { episode: EpisodeForUser; is
   const [busy, setBusy] = useState(false);
   const [relaunched, setRelaunched] = useState(false);
   const toast = useToast();
-  const plans = useMemo(() => (sb ? cameraPlans(sb.scenes) : []), [sb]);
+  const plans = useMemo(
+    () => (sb ? cameraPlans(sb.scenes, { generatedDiagrams: sb.generatedDiagrams, wordTimings: sb.wordTimings }) : []),
+    [sb],
+  );
 
   useEffect(() => {
     if (!playing) return;
@@ -227,6 +230,7 @@ export function EpisodePreview({ episode, isDev }: { episode: EpisodeForUser; is
               timeMs={timeMs}
               generatedDiagram={generatedDiagram}
               frame={plans[sceneIndex] ? cameraFrameAt(scene, plans[sceneIndex]!, timeMs) : undefined}
+              focusNodeIds={cameraFocusAt(plans[sceneIndex], timeMs)}
               instanceId={episode.id}
             />
           </div>

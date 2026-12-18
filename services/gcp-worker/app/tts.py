@@ -1,6 +1,18 @@
-"""Synthèse vocale Google Cloud TTS (v1beta1) avec horodatage par mot (`<mark>`).
+"""Synthèse vocale Google Cloud TTS avec horodatage par mot.
 
-Reprend la méthode validée en S.3 (`spikes/s3_tts_align.py`) :
+Deux modes, choisis d'après la voix :
+
+- **Neural2 / WaveNet** (`synthesize_marks`) : méthode validée en S.3, une
+  `<mark>` par mot et `enableTimePointing` (v1beta1). Horodatage exact, mais
+  ces voix sont plates : intonation monotone sur une capsule de 80 s.
+- **Chirp 3 HD** (`synthesize_sentences`) : voix bien plus expressive, mais
+  sans `<mark>` ni timepoints (seules `<sub>`, `<p>`, `<s>`, `<say-as>` et
+  `<phoneme>` sont acceptées). Chaque phrase est synthétisée à part : son début
+  et sa fin, mesurés sur le signal, sont des ancres exactes ; les pauses
+  internes détectées sont rattachées aux virgules, et les mots entre deux
+  ancres sont interpolés au prorata des syllabes prononcées.
+
+Mode Neural2 — reprend la méthode validée en S.3 (`spikes/s3_tts_align.py`) :
 1. une `<mark name="i"/>` tous les `mark_every` mots AFFICHÉS (1 par défaut :
    l'interpolation « 1 mark tous les 4 mots » a échoué en S.3) ;
 2. découpe en requêtes de 4 500 octets au plus, de préférence en fin de phrase ;
@@ -25,11 +37,15 @@ import struct
 import subprocess
 import threading
 import time
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import requests
 
 ENDPOINT = "https://texttospeech.googleapis.com/v1beta1/text:synthesize"
+# Chirp 3 HD : pas de timepoints, l'API v1 suffit.
+ENDPOINT_V1 = "https://texttospeech.googleapis.com/v1/text:synthesize"
 MAX_REQUEST_BYTES = 5000  # limite officielle par requête (SSML compris)
 SAFE_REQUEST_BYTES = 4500  # marge pour <speak></speak>
 SAMPLE_RATE = 24000
@@ -43,6 +59,27 @@ THRESHOLDS = {"mark_coverage_pct_min": 98, "words_under_50ms_max": 2}
 FRAGMENT_RE = re.compile(r'^(?:[^<>]|<sub alias="[^"<>]*">[^<>]*</sub>)*$')
 SENTENCE_END_RE = re.compile(r"[.!?…]\W*$")
 CLAUSE_END_RE = re.compile(r"[,;:]\W*$")
+ALIAS_RE = re.compile(r'<sub alias="([^"]*)">[^<]*</sub>')
+VOWEL_GROUP_RE = re.compile(r"[aeiouyàâäéèêëîïôöùûüÿœæ]+", re.IGNORECASE)
+
+# Mode phrase par phrase (Chirp 3 HD).
+FRAME_S = 0.01  # analyse d'énergie par trames de 10 ms
+# Seuil bas (≈ -30 dB) : les fins douces (« -s », « -f », souffle) restent comptées comme parole.
+SILENCE_RATIO = 0.03  # trame silencieuse : énergie RMS < 3 % du pic de la phrase
+SILENCE_FLOOR = 120  # … et sous ce plancher absolu (bruit de fond du LINEAR16)
+INNER_PAUSE_MIN_S = 0.09  # pause interne retenue comme ancre potentielle
+LEAD_S = 0.04  # marge gardée avant l'attaque de la phrase
+TAIL_S = 0.14  # marge gardée après sa dernière syllabe (décroissance des consonnes finales)
+# Silence inséré entre deux phrases, en plus de TAIL_S + LEAD_S (≈ 0,40 s de pause perçue).
+SENTENCE_GAP_S = 0.22
+QUESTION_GAP_S = 0.30  # un peu plus après « ? » et « ! » (le temps de l'effet)
+PARALLEL_REQUESTS = 4
+# Abréviations suivies d'un point qui ne terminent pas la phrase (comparées en minuscules).
+ABBREVIATIONS = frozenset(
+    "m. mm. mme. mmes. mlle. mlles. dr. pr. me. st. ste. cf. ex. p. pp. vol. fig. chap. éd. env. "
+    "art. n°. no. av. apr. j.-c. c.-à-d. resp. tél. min. max. approx.".split()
+)
+INITIAL_RE = re.compile(r"^[A-ZÀ-Ý]\.$")  # initiale : « J. Watson »
 
 
 class TtsError(Exception):
@@ -155,8 +192,8 @@ def _auth_headers() -> dict[str, str]:
         return headers
 
 
-def synthesize_request(body: dict, timeout: float = 120) -> dict:
-    """POST v1beta1/text:synthesize, avec 2 nouveaux essais sur 429/5xx."""
+def synthesize_request(body: dict, timeout: float = 120, endpoint: str = ENDPOINT) -> dict:
+    """POST text:synthesize (v1beta1 par défaut), avec 2 nouveaux essais sur 429/5xx."""
     last = ""
     for attempt in range(3):
         try:
@@ -164,7 +201,7 @@ def synthesize_request(body: dict, timeout: float = 120) -> dict:
         except Exception as exc:  # google.auth : identifiants absents ou jeton non rafraîchi
             raise TtsError(f"authentification Google impossible : {type(exc).__name__}") from exc
         try:
-            res = requests.post(ENDPOINT, headers=headers, json=body, timeout=(10, timeout))
+            res = requests.post(endpoint, headers=headers, json=body, timeout=(10, timeout))
         except requests.RequestException as exc:
             last = f"TTS injoignable : {type(exc).__name__}"
         else:
@@ -285,6 +322,11 @@ def encode_mp3(pcm: bytes, sample_rate: int, kbps: int) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def is_chirp_voice(voice: str) -> bool:
+    """Voix Chirp (3 HD) : pas de `<mark>`, horodatage par phrase."""
+    return "-chirp" in voice.lower()
+
+
 def synthesize(
     units: list[Unit],
     *,
@@ -296,6 +338,37 @@ def synthesize(
     mp3_kbps: int = 64,
 ) -> dict:
     validate_units(units)
+    if is_chirp_voice(voice):
+        return synthesize_sentences(
+            units,
+            voice=voice,
+            language_code=language_code,
+            speaking_rate=speaking_rate,
+            sample_rate=sample_rate,
+            mp3_kbps=mp3_kbps,
+        )
+    return synthesize_marks(
+        units,
+        voice=voice,
+        language_code=language_code,
+        speaking_rate=speaking_rate,
+        mark_every=mark_every,
+        sample_rate=sample_rate,
+        mp3_kbps=mp3_kbps,
+    )
+
+
+def synthesize_marks(
+    units: list[Unit],
+    *,
+    voice: str,
+    language_code: str | None = None,
+    speaking_rate: float = 1.0,
+    mark_every: int = 1,
+    sample_rate: int = SAMPLE_RATE,
+    mp3_kbps: int = 64,
+) -> dict:
+    """Neural2 / WaveNet : une `<mark>` tous les `mark_every` mots (méthode S.3)."""
     resolved_lang = language_code or "-".join(voice.split("-")[:2])
     chunks = build_chunks(units, mark_every)
     pcm_parts: list[bytes] = []
@@ -352,4 +425,292 @@ def synthesize(
         "billable_chars_without_marks": plain_ssml_bytes(units),
         "latency_ms": round(latency_s * 1000),
         "verdict": verdict(timings, marks, expected) if mark_every else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mode phrase par phrase (Chirp 3 HD)
+# ---------------------------------------------------------------------------
+
+
+def ends_sentence(units: list[Unit], i: int) -> bool:
+    """Vraie fin de phrase : ponctuation finale, hors abréviation et hors suite en minuscule.
+
+    Couper au mauvais endroit casse l'intonation (chaque requête Chirp repart à zéro)
+    et insère un silence au milieu d'une phrase : « M. Dupont », « cf. la figure »,
+    « Sauf que… tout change », « « Pourquoi ? » demande-t-il ».
+    """
+    if _is_opening(units[i].word):
+        return False  # « « » ouvre la phrase suivante, il ne termine rien
+    if i < len(units) - 1 and not _has_alnum(units[i + 1].word) and not _is_opening(units[i + 1].word):
+        return False  # ponctuation détachée qui suit (« ? », « » ») : la décision lui revient
+    # Mot porteur, en remontant la ponctuation détachée : « Pourquoi ? » → « Pourquoi ».
+    k, text = i, units[i].word
+    while k > 0 and not _has_alnum(units[k].word):
+        k -= 1
+        text = units[k].word + " " + text
+    if not SENTENCE_END_RE.search(text):
+        return False
+    if i == len(units) - 1:
+        return True
+    bare = units[k].word.lstrip("«“\"'(").rstrip("»”\"')")
+    if bare.lower() in ABBREVIATIONS or INITIAL_RE.match(bare):
+        return False
+    nxt = units[i + 1].word.lstrip("«“\"'(—–- ")
+    return not (nxt[:1].isalpha() and nxt[:1].islower())
+
+
+def _has_alnum(word: str) -> bool:
+    return any(c.isalnum() for c in word)
+
+
+def _is_opening(word: str) -> bool:
+    return not _has_alnum(word) and word.startswith(("«", "“", "‘", "("))
+
+
+def sentence_groups(units: list[Unit], safe_bytes: int = SAFE_REQUEST_BYTES) -> list[list[int]]:
+    """Index des mots de chaque phrase ; une phrase trop longue est recoupée (proposition, puis mot)."""
+    groups: list[list[int]] = []
+    cur: list[int] = []
+    for i, u in enumerate(units):
+        cur.append(i)
+        if ends_sentence(units, i) or i == len(units) - 1:
+            groups.append(cur)
+            cur = []
+    out: list[list[int]] = []
+    for g in groups:
+        sub = [units[i] for i in g]
+        if len(("<speak>" + " ".join(u.ssml for u in sub) + "</speak>").encode("utf-8")) <= safe_bytes:
+            out.append(g)
+            continue
+        for chunk in build_chunks(sub, 0, safe_bytes):
+            out.append([g[k] for k in chunk.indexes])
+    return out
+
+
+def spoken_form(unit: Unit) -> str:
+    """Texte réellement prononcé : alias des `<sub>`, sinon le fragment sans balise."""
+    text = ALIAS_RE.sub(lambda m: f" {m.group(1)} ", unit.ssml)
+    return re.sub(r"<[^>]+>", " ", text).replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+
+
+def syllables(text: str) -> float:
+    """Poids de durée d'un mot : groupes de voyelles (≈ syllabes), chiffres comptés à part."""
+    n = len(VOWEL_GROUP_RE.findall(text)) + 1.2 * len(re.findall(r"\d", text))
+    return max(1.0, float(n))
+
+
+def frame_energies(pcm: bytes, sample_rate: int) -> list[float]:
+    """RMS de chaque trame de 10 ms (sous-échantillonnée ×3 : l'énergie suffit)."""
+    samples = array("h")
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
+    if struct.pack("=h", 1) != struct.pack("<h", 1):  # LINEAR16 est little-endian
+        samples.byteswap()
+    step = max(1, int(sample_rate * FRAME_S))
+    out = []
+    for start in range(0, len(samples), step):
+        frame = samples[start : start + step : 3]
+        out.append((sum(v * v for v in frame) / max(1, len(frame))) ** 0.5)
+    return out
+
+
+@dataclass
+class SpeechBounds:
+    start_s: float
+    end_s: float
+    pauses: list[tuple[float, float]]  # pauses internes (début, fin), en s depuis le début du clip
+    found: bool
+
+
+def speech_bounds(pcm: bytes, sample_rate: int) -> SpeechBounds:
+    """Attaque, fin de parole et pauses internes d'un clip mono 16 bits."""
+    energies = frame_energies(pcm, sample_rate)
+    total = len(pcm) / 2 / sample_rate
+    if not energies:
+        return SpeechBounds(0.0, total, [], False)
+    threshold = max(SILENCE_FLOOR, SILENCE_RATIO * max(energies))
+    voiced = [e >= threshold for e in energies]
+    if not any(voiced):
+        return SpeechBounds(0.0, total, [], False)
+    first = voiced.index(True)
+    last = len(voiced) - 1 - voiced[::-1].index(True)
+    pauses: list[tuple[float, float]] = []
+    run_start = None
+    for k in range(first, last + 1):
+        if not voiced[k]:
+            run_start = k if run_start is None else run_start
+        elif run_start is not None:
+            if (k - run_start) * FRAME_S >= INNER_PAUSE_MIN_S:
+                pauses.append((run_start * FRAME_S, k * FRAME_S))
+            run_start = None
+    return SpeechBounds(first * FRAME_S, min(total, (last + 1) * FRAME_S), pauses, True)
+
+
+def _match_pauses(
+    candidates: list[int], naive: dict[int, float], pauses: list[tuple[float, float]], span: float
+) -> dict[int, tuple[float, float]]:
+    """Rattache les pauses détectées aux fins de proposition (ordre conservé, plus proche d'abord)."""
+    if not candidates or not pauses:
+        return {}
+    tolerance = max(0.6, 0.35 * span)
+    pairs = sorted(
+        ((abs((p[0] + p[1]) / 2 - naive[c]), c, p) for c in candidates for p in pauses),
+        key=lambda x: x[0],
+    )
+    chosen: dict[int, tuple[float, float]] = {}
+    for dist, c, p in pairs:
+        if dist > tolerance or c in chosen or p in chosen.values():
+            continue
+        # Monotonie : une fin de proposition plus tardive doit tomber sur une pause plus tardive.
+        if all((c2 < c) == (p2[0] < p[0]) for c2, p2 in chosen.items()):
+            chosen[c] = p
+    return chosen
+
+
+def sentence_word_timings(words: list[Unit], bounds: SpeechBounds) -> list[tuple[float, float, bool]]:
+    """(début, fin, exact) de chaque mot d'une phrase, en s depuis le début du clip."""
+    n = len(words)
+    start, end = bounds.start_s, max(bounds.end_s, bounds.start_s + 0.05 * n)
+    weights = [syllables(spoken_form(w)) for w in words]
+    # Fins de proposition (hors dernier mot) : pause probable, pondérée dans l'estimation naïve.
+    candidates = [k for k in range(n - 1) if CLAUSE_END_RE.search(words[k].word) or words[k].word.endswith(("—", "–"))]
+    pause_weight = 1.0
+    total_w = sum(weights) + pause_weight * len(candidates)
+    naive: dict[int, float] = {}
+    acc = 0.0
+    for k in range(n):
+        acc += weights[k]
+        if k in candidates:
+            naive[k] = start + (end - start) * (acc + pause_weight / 2) / total_w
+            acc += pause_weight
+    matched = _match_pauses(candidates, naive, bounds.pauses, end - start)
+
+    # Ancres : (index du mot qui commence, instant), plus les fins de mots qui précèdent une pause.
+    anchors: list[tuple[int, float]] = [(0, start)]
+    word_end_override: dict[int, float] = {}
+    for k in sorted(matched):
+        p_start, p_end = matched[k]
+        word_end_override[k] = p_start
+        anchors.append((k + 1, p_end))
+    anchors.append((n, end))
+
+    starts = [0.0] * n
+    ends = [0.0] * n
+    for (a, ta), (b, tb) in zip(anchors, anchors[1:]):
+        seg_end = word_end_override.get(b - 1, tb)
+        w = weights[a:b]
+        tot = sum(w) or 1.0
+        t = ta
+        for k in range(a, b):
+            starts[k] = t
+            t += (seg_end - ta) * weights[k] / tot
+            ends[k] = t
+    exact = {a for a, _ in anchors if a < n}
+    return [(starts[k], max(ends[k], starts[k]), k in exact) for k in range(n)]
+
+
+def _sentence_gap(last_word: str, is_last: bool) -> float:
+    if is_last:
+        return 0.0
+    # last_word peut finir par de la ponctuation détachée : « Pourquoi ? » ».
+    return QUESTION_GAP_S if re.search(r"[?!]\W*$", last_word) else SENTENCE_GAP_S
+
+
+def synthesize_sentences(
+    units: list[Unit],
+    *,
+    voice: str,
+    language_code: str | None = None,
+    speaking_rate: float = 1.0,
+    sample_rate: int = SAMPLE_RATE,
+    mp3_kbps: int = 64,
+) -> dict:
+    """Chirp 3 HD : une requête par phrase, horodatage par ancres acoustiques."""
+    resolved_lang = language_code or "-".join(voice.split("-")[:2])
+    groups = sentence_groups(units)
+    ssml_per_group = ["<speak>" + " ".join(units[i].ssml for i in g) + "</speak>" for g in groups]
+
+    def request(ssml: str) -> tuple[bytes, float]:
+        audio_config: dict = {"audioEncoding": "LINEAR16", "sampleRateHertz": sample_rate}
+        if abs(speaking_rate - 1.0) > 1e-6:
+            audio_config["speakingRate"] = speaking_rate
+        body = {
+            "input": {"ssml": ssml},
+            "voice": {"languageCode": resolved_lang, "name": voice},
+            "audioConfig": audio_config,
+        }
+        t0 = time.monotonic()
+        res = synthesize_request(body, endpoint=ENDPOINT_V1)
+        latency = time.monotonic() - t0
+        if not res.get("audioContent"):
+            raise TtsError("réponse TTS sans audioContent")
+        return pcm_of(base64.b64decode(res["audioContent"])), latency
+
+    with ThreadPoolExecutor(max_workers=PARALLEL_REQUESTS) as pool:
+        results = list(pool.map(request, ssml_per_group))
+
+    bytes_per_s = 2 * sample_rate
+    pcm_parts: list[bytes] = []
+    timings: list[dict] = []
+    offset_s = 0.0
+    found = 0
+    for gi, (g, (pcm, _)) in enumerate(zip(groups, results)):
+        bounds = speech_bounds(pcm, sample_rate)
+        found += bounds.found
+        clip_total = len(pcm) / bytes_per_s
+        cut_start = max(0.0, bounds.start_s - LEAD_S)
+        cut_end = min(clip_total, bounds.end_s + TAIL_S)
+        a, b = int(cut_start * sample_rate) * 2, int(cut_end * sample_rate) * 2
+        clip = pcm[a:b]
+        words = [units[i] for i in g]
+        for unit, (ws, we, ex) in zip(words, sentence_word_timings(words, bounds)):
+            timings.append(
+                {
+                    "word": unit.word,
+                    "start_ms": round((offset_s + ws - cut_start) * 1000),
+                    "end_ms": round((offset_s + we - cut_start) * 1000),
+                    "exact": ex,
+                }
+            )
+        gap = _sentence_gap(" ".join(w.word for w in words[-3:]), gi == len(groups) - 1)
+        pcm_parts.append(clip + b"\x00\x00" * int(gap * sample_rate))
+        offset_s += len(clip) / bytes_per_s + int(gap * sample_rate) / sample_rate
+
+    pcm_all = b"".join(pcm_parts)
+    total_s = len(pcm_all) / bytes_per_s
+    mp3 = encode_mp3(pcm_all, sample_rate, mp3_kbps)
+    ssml_bytes = [len(x.encode("utf-8")) for x in ssml_per_group]
+    starts = [w["start_ms"] for w in timings]
+    monotonic = all(x <= y for x, y in zip(starts, starts[1:]))
+    under_50 = sum(1 for w in timings if w["end_ms"] - w["start_ms"] < 50)
+    coverage = round(100 * found / len(groups), 1) if groups else 100.0
+    fails = []
+    if coverage < THRESHOLDS["mark_coverage_pct_min"]:
+        fails.append("phrases sans parole détectée")
+    if not monotonic:
+        fails.append("timestamps non monotones")
+    # Seuil relatif : l'interpolation par syllabes donne des mots plus courts que les marks.
+    if under_50 > max(THRESHOLDS["words_under_50ms_max"], len(timings) // 50):
+        fails.append("mots de durée < 50 ms")
+    return {
+        "voice": voice,
+        "mime_type": "audio/mpeg",
+        "duration_ms": round(total_s * 1000),
+        "bytes": len(mp3),
+        "audio_base64": base64.b64encode(mp3).decode("ascii"),
+        "word_timings": timings,
+        "requests": len(groups),
+        "ssml_bytes_per_request": ssml_bytes,
+        "billable_chars": sum(ssml_bytes),
+        "billable_chars_without_marks": sum(ssml_bytes),
+        "latency_ms": round(max((lat for _, lat in results), default=0) * 1000),
+        "verdict": {
+            "ok": not fails,
+            "fails": fails,
+            # En mode phrase : part des phrases dont la parole a été localisée (ancres).
+            "mark_coverage_pct": coverage,
+            "monotonic": monotonic,
+            "words_under_50ms": under_50,
+            "thresholds": THRESHOLDS,
+        },
     }

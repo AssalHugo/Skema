@@ -25,6 +25,7 @@ export function SceneVisual({
   oversample = 1,
   generatedDiagram,
   frame,
+  focusNodeIds,
   instanceId,
   hookTitle,
 }: {
@@ -37,6 +38,8 @@ export function SceneVisual({
   generatedDiagram?: Diagram;
   /** Cadrage à `timeMs` (schéma généré ; le lecteur le repeint ensuite à chaque image). */
   frame?: CameraFrame;
+  /** Nœuds du schéma généré commentés à `timeMs` (spotlight qui suit la narration). */
+  focusNodeIds?: readonly string[];
   /** Identifiant de carte/épisode : isole les `<defs>` SVG entre cartes montées dans le feed. */
   instanceId?: string;
   /** Accroche actuellement affichée au-dessus (évite la redondance visuelle en scène 1). */
@@ -64,6 +67,7 @@ export function SceneVisual({
             tMs={timeMs}
             frame={frame}
             focusNodeId={scene.focusNodeId}
+            focusNodeIds={focusNodeIds}
             svgRef={cameraRef}
             idPrefix={`gd-${safeInstance}-${generatedDiagram.id}`}
           />

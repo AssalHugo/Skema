@@ -3,6 +3,8 @@
  * timeline, caméra sur les schémas, état karaoké des mots. Sans dépendance
  * navigateur, testés dans `player.test.ts`.
  */
+import { nodeMentions } from "@/lib/diagrams/reveal";
+import { edgeKey } from "@/lib/diagrams/text";
 import type {
   CameraMotion,
   DiagramLayout,
@@ -155,14 +157,40 @@ export function comparisonItemOrder(col: 0 | 1, index: number, leftLen: number, 
 
 /** Durée du travelling vers la zone commentée : de MIN à MAX selon la distance parcourue. */
 export const CAMERA_MOVE_MS = { min: 900, max: 2400, perPercent: 12 } as const;
+/** Travelling interne à une scène (d'un élément cité au suivant) : plus vif. */
+export const CAMERA_STEP_MS = { min: 650, max: 1400, perPercent: 8 } as const;
 /** Léger zoom continu une fois la zone atteinte (le plan ne se fige jamais). */
 export const CAMERA_DRIFT = 0.05;
+/** La caméra part un peu avant le mot : elle arrive pendant qu'il est prononcé. */
+export const CAMERA_LEAD_MS = 450;
+/** Durée minimale d'un plan : en deçà, les éléments cités sont cadrés ensemble. */
+export const CAMERA_MIN_HOLD_MS = 1600;
+/** Vue d'ensemble tenue à l'arrivée sur un schéma du cours, avant le zoom. */
+export const OVERVIEW_HOLD_MS = 900;
+/** Zoom maximal sur un schéma généré (au-delà, on perd le contexte). */
+export const GENERATED_MAX_SCALE = 1.7;
+/** Zoom maximal sur un schéma du cours (WebP) : cadrage estimé par l'IA, on garde du contexte. */
+export const COURSE_MAX_SCALE = 1.8;
 
-export interface CameraPlan {
+/** Un plan de caméra : travelling de `from` vers `to` à partir de `atMs`. */
+export interface CameraKey {
+  atMs: number;
   from: CameraFrame;
   to: CameraFrame;
-  /** Durée du travelling (ms), proportionnelle à la distance. */
   moveMs: number;
+  /** Nœuds commentés pendant ce plan (spotlight des schémas générés). */
+  focusIds?: string[];
+  /** Plan fixe (vue d'ensemble tenue) : pas de dérive. */
+  hold?: boolean;
+}
+
+export interface CameraPlan {
+  /** Plans successifs de la scène (au moins un, le premier à `scene.startMs`). */
+  keys: CameraKey[];
+  /** Cadrage au début de la scène. */
+  from: CameraFrame;
+  /** Cadrage visé par le dernier plan. */
+  to: CameraFrame;
   box: ContentBox;
   /** Facteur de sur-échantillonnage du schéma (précalculé pour éviter un scan par image). */
   oversample: number;
@@ -173,41 +201,76 @@ export function easeInOutSine(p: number): number {
   return (1 - Math.cos(Math.PI * clamp(p, 0, 1))) / 2;
 }
 
-function moveDuration(from: CameraFrame, to: CameraFrame): number {
+function moveDuration(from: CameraFrame, to: CameraFrame, bounds: { min: number; max: number; perPercent: number } = CAMERA_MOVE_MS): number {
   // Distance perçue : translation (en % du panneau) + changement de zoom (×100).
   const distance = Math.hypot(to.translateX - from.translateX, to.translateY - from.translateY) + Math.abs(to.scale - from.scale) * 100;
-  return clamp(CAMERA_MOVE_MS.min + distance * CAMERA_MOVE_MS.perPercent, CAMERA_MOVE_MS.min, CAMERA_MOVE_MS.max);
+  if (distance < 0.5) return bounds.min;
+  return clamp(bounds.min + distance * bounds.perPercent, bounds.min, bounds.max);
 }
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
-/**
- * Cadrage d'une scène à l'instant t : travelling de `plan.from` vers `plan.to`
- * (ease-in-out sinusoïdal sur `plan.moveMs`, 70 % de la scène au plus), puis
- * dérive lente qui garde la zone centrée.
- */
-export function cameraFrameAt(scene: Pick<StoryboardScene, "startMs" | "endMs">, plan: CameraPlan, t: number): CameraFrame {
-  const duration = Math.max(1, scene.endMs - scene.startMs);
-  const elapsed = clamp(t - scene.startMs, 0, duration);
-  const moveMs = Math.min(plan.moveMs, duration * 0.7);
+/** Plan actif à l'instant t (le premier avant son début). */
+function keyAt(plan: CameraPlan, t: number): { key: CameraKey; next?: CameraKey; index: number } {
+  let index = 0;
+  for (let i = 1; i < plan.keys.length; i++) if (plan.keys[i].atMs <= t) index = i;
+  return { key: plan.keys[index], next: plan.keys[index + 1], index };
+}
+
+function frameInKey(key: CameraKey, until: number, box: ContentBox, t: number): CameraFrame {
+  const span = Math.max(1, until - key.atMs);
+  const elapsed = clamp(t - key.atMs, 0, span);
+  const moveMs = Math.max(1, Math.min(key.moveMs, span * 0.8));
   const k = easeInOutSine(elapsed / moveMs);
-  const drift = 1 + CAMERA_DRIFT * clamp((elapsed - moveMs) / Math.max(1, duration - moveMs), 0, 1);
-  const scale = lerp(plan.from.scale, plan.to.scale, k) * drift;
+  const drift = key.hold ? 1 : 1 + CAMERA_DRIFT * clamp((elapsed - moveMs) / Math.max(1, span - moveMs), 0, 1);
   // Translation proportionnelle au zoom : le point focal reste au même endroit pendant la dérive.
   return boundedFrame(
-    scale,
-    lerp(plan.from.translateX, plan.to.translateX, k) * drift,
-    lerp(plan.from.translateY, plan.to.translateY, k) * drift,
-    plan.box,
+    lerp(key.from.scale, key.to.scale, k) * drift,
+    lerp(key.from.translateX, key.to.translateX, k) * drift,
+    lerp(key.from.translateY, key.to.translateY, k) * drift,
+    box,
   );
+}
+
+/**
+ * Cadrage d'une scène à l'instant t : travelling du plan actif (ease-in-out
+ * sinusoïdal, 80 % du plan au plus), puis dérive lente qui garde la zone centrée.
+ */
+export function cameraFrameAt(scene: Pick<StoryboardScene, "startMs" | "endMs">, plan: CameraPlan, t: number): CameraFrame {
+  const { key, next } = keyAt(plan, t);
+  return frameInKey(key, next ? next.atMs : Math.max(key.atMs + 1, scene.endMs), plan.box, t);
+}
+
+/** Nœuds commentés à l'instant t (spotlight), ou undefined hors schéma généré. */
+export function cameraFocusAt(plan: CameraPlan | null | undefined, t: number): string[] | undefined {
+  if (!plan) return undefined;
+  return keyAt(plan, t).key.focusIds;
+}
+
+export interface CameraContext {
+  generatedDiagrams?: readonly GeneratedDiagram[];
+  wordTimings?: readonly WordTimestamp[];
+}
+
+interface CameraTarget {
+  atMs: number;
+  frame: CameraFrame;
+  focusIds?: string[];
+  step?: boolean;
+  hold?: boolean;
 }
 
 /**
  * Plan de caméra de chaque scène. Quand deux scènes consécutives montrent le
  * même schéma, la seconde part exactement du cadrage où la première s'arrête :
  * un seul travelling continu, sans fondu ni retour au plan large.
+ *
+ * Schémas générés (avec `ctx`) : la caméra suit la narration — à chaque élément
+ * cité, elle cadre cet élément ET ceux qu'il relie (les deux bouts de chaque
+ * flèche restent visibles), et le spotlight suit le même élément.
+ * Schémas du cours : vue d'ensemble tenue un instant, puis zoom borné sur la zone.
  */
-export function cameraPlans(scenes: readonly StoryboardScene[]): (CameraPlan | null)[] {
+export function cameraPlans(scenes: readonly StoryboardScene[], ctx: CameraContext = {}): (CameraPlan | null)[] {
   const plans: (CameraPlan | null)[] = [];
   const oversamples = new Map<string, number>();
   scenes.forEach((s, i) => {
@@ -217,11 +280,48 @@ export function cameraPlans(scenes: readonly StoryboardScene[]): (CameraPlan | n
       return;
     }
     const box = diagramContentBox(s.diagramWidth, s.diagramHeight);
-    const to = cameraAt(s.cameraMotion, 1, box);
     const prev = scenes[i - 1];
     const prevPlan = plans[i - 1];
-    const from =
-      prev && prevPlan && diagramKey(prev) === key ? cameraFrameAt(prev, prevPlan, prev.endMs) : cameraAt(s.cameraMotion, 0, box);
+    const continued = Boolean(prev && prevPlan && diagramKey(prev) === key);
+    const generated = s.visualType === "generated_diagram" ? findGeneratedDiagram(ctx.generatedDiagrams, s.generatedDiagramId) : undefined;
+
+    let targets: CameraTarget[];
+    let start: CameraFrame;
+    if (generated && ctx.wordTimings?.length) {
+      targets = generatedTargets(s, generated, ctx.wordTimings, box);
+      start = continued ? cameraFrameAt(prev!, prevPlan!, prev!.endMs) : overviewFrame();
+    } else {
+      const motion = s.visualType === "diagram" ? capCamera(s.cameraMotion, COURSE_MAX_SCALE) : s.cameraMotion;
+      start = continued ? cameraFrameAt(prev!, prevPlan!, prev!.endMs) : cameraAt(motion, 0, box);
+      const to = cameraAt(motion, 1, box);
+      const hold = !continued && s.visualType === "diagram" && s.endMs - s.startMs > 3 * OVERVIEW_HOLD_MS;
+      targets = hold
+        ? [
+            { atMs: s.startMs, frame: start, hold: true },
+            { atMs: s.startMs + OVERVIEW_HOLD_MS, frame: to },
+          ]
+        : [{ atMs: s.startMs, frame: to }];
+    }
+
+    const keys: CameraKey[] = [];
+    let cursor = start;
+    targets.forEach((target, k) => {
+      const atMs = k === 0 ? s.startMs : target.atMs;
+      if (k > 0) {
+        const prevKey = keys[k - 1];
+        cursor = frameInKey(prevKey, atMs, box, atMs);
+      }
+      const bounds = target.step ? CAMERA_STEP_MS : CAMERA_MOVE_MS;
+      keys.push({
+        atMs,
+        from: cursor,
+        to: target.frame,
+        moveMs: moveDuration(cursor, target.frame, bounds),
+        ...(target.focusIds ? { focusIds: target.focusIds } : {}),
+        ...(target.hold ? { hold: true } : {}),
+      });
+    });
+
     // Le SVG d'un schéma généré est vectoriel : pas de sur-échantillonnage.
     let oversample = s.diagramUrl ? oversamples.get(s.diagramUrl) : 1;
     if (oversample === undefined && s.diagramUrl) {
@@ -229,9 +329,148 @@ export function cameraPlans(scenes: readonly StoryboardScene[]): (CameraPlan | n
       oversamples.set(s.diagramUrl, oversample);
     }
     oversample ??= 1;
-    plans.push({ from, to, moveMs: moveDuration(from, to), box, oversample });
+    plans.push({ keys, from: keys[0].from, to: keys[keys.length - 1].to, box, oversample });
   });
   return plans;
+}
+
+function overviewFrame(): CameraFrame {
+  return { scale: 1, translateX: 0, translateY: 0 };
+}
+
+function capCamera(cam: CameraMotion | undefined, max: number): CameraMotion | undefined {
+  if (!cam) return cam;
+  return { ...cam, fromScale: Math.min(cam.fromScale, max), toScale: Math.min(cam.toScale, max) };
+}
+
+interface Rect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function union(a: Rect | null, b: Rect | null): Rect | null {
+  if (!a) return b;
+  if (!b) return a;
+  return { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) };
+}
+
+function rectOf(b: { x: number; y: number; w: number; h: number } | undefined): Rect | null {
+  return b ? { x1: b.x, y1: b.y, x2: b.x + b.w, y2: b.y + b.h } : null;
+}
+
+/**
+ * Zone à cadrer pour un ensemble de nœuds cités : les nœuds, leurs voisins
+ * directs (les deux bouts de chaque flèche), le tracé et l'étiquette des liens
+ * concernés, et la formule d'une équation (référence des termes).
+ */
+export function focusRegion(diagram: Pick<GeneratedDiagram, "spec" | "layout">, ids: readonly string[]): Rect | null {
+  const { spec, layout } = diagram;
+  const set = new Set(ids.filter((id) => layout.nodes[id]));
+  if (!set.size) return null;
+  let r: Rect | null = null;
+  const nodes = new Set(set);
+  for (const e of spec.edges) {
+    if (!set.has(e.from) && !set.has(e.to)) continue;
+    nodes.add(e.from);
+    nodes.add(e.to);
+    const geo = layout.edges[edgeKey(e.from, e.to)];
+    if (geo) {
+      for (const [x, y] of geo.points) r = union(r, { x1: x, y1: y, x2: x, y2: y });
+      r = union(r, rectOf(geo.label));
+    }
+  }
+  for (const id of nodes) r = union(r, rectOf(layout.nodes[id]));
+  if (spec.template === "equation") r = union(r, rectOf(layout.formula));
+  return r;
+}
+
+/** Cadrage qui montre `region` en entier (avec une marge), zoom borné à `maxScale`. */
+export function frameForRegion(
+  region: Rect | null,
+  layout: Pick<DiagramLayout, "width" | "height">,
+  box: ContentBox,
+  maxScale = GENERATED_MAX_SCALE,
+): CameraFrame {
+  if (!region) return overviewFrame();
+  const padX = Math.max(28, 0.07 * layout.width);
+  const padY = Math.max(28, 0.07 * layout.height);
+  const w = region.x2 - region.x1 + 2 * padX;
+  const h = region.y2 - region.y1 + 2 * padY;
+  // Au zoom s, on voit layout.width / (cw × s) unités en largeur (idem en hauteur).
+  const scale = clamp(Math.min(layout.width / (box.cw * w), layout.height / (box.ch * h)), 1, maxScale);
+  if (scale <= 1.04) return overviewFrame();
+  const focusX = (((region.x1 + region.x2) / 2) / layout.width) * 100;
+  const focusY = (((region.y1 + region.y2) / 2) / layout.height) * 100;
+  return cameraAt({ fromScale: scale, toScale: scale, focusX, focusY }, 1, box);
+}
+
+/** Le cadrage `outer` montre-t-il déjà `region` (marge comprise) ? */
+function frameContains(outer: CameraFrame, region: Rect | null, layout: Pick<DiagramLayout, "width" | "height">, box: ContentBox): boolean {
+  if (!region) return outer.scale <= 1.04;
+  const pw = layout.width / box.cw;
+  const ph = layout.height / box.ch;
+  const viewW = pw / outer.scale;
+  const viewH = ph / outer.scale;
+  const cx = layout.width / 2 - (outer.translateX / outer.scale / 100) * pw;
+  const cy = layout.height / 2 - (outer.translateY / outer.scale / 100) * ph;
+  const m = 12;
+  return (
+    region.x1 >= cx - viewW / 2 + m &&
+    region.x2 <= cx + viewW / 2 - m &&
+    region.y1 >= cy - viewH / 2 + m &&
+    region.y2 <= cy + viewH / 2 - m
+  );
+}
+
+/**
+ * Plans d'une scène de schéma généré, calés sur la voix-off : chaque mention
+ * d'un nœud déclenche un plan (un peu avant le mot) ; des mentions trop
+ * rapprochées sont cadrées ensemble ; un plan qui ne changerait rien est sauté.
+ */
+function generatedTargets(
+  scene: StoryboardScene,
+  diagram: GeneratedDiagram,
+  wordTimings: readonly WordTimestamp[],
+  box: ContentBox,
+): CameraTarget[] {
+  const mentions = nodeMentions(diagram.spec, wordTimings, scene.startWord, scene.endWord);
+  const layout = diagram.layout;
+  const fallback = scene.focusNodeId && layout.nodes[scene.focusNodeId] ? [scene.focusNodeId] : [];
+  if (!mentions.length) {
+    return [{ atMs: scene.startMs, frame: frameForRegion(focusRegion(diagram, fallback), layout, box), focusIds: fallback.length ? fallback : undefined }];
+  }
+
+  // Regroupement : mentions à moins de CAMERA_MIN_HOLD_MS l'une de l'autre → même plan.
+  const groups: { atMs: number; ids: string[] }[] = [];
+  for (const m of mentions) {
+    const at = Math.max(scene.startMs, m.startMs - CAMERA_LEAD_MS);
+    const last = groups[groups.length - 1];
+    if (last && (at - last.atMs < CAMERA_MIN_HOLD_MS || at <= scene.startMs)) {
+      if (!last.ids.includes(m.nodeId)) last.ids.push(m.nodeId);
+    } else groups.push({ atMs: at, ids: [m.nodeId] });
+  }
+  // Premier plan dès le début de la scène (cadrage anticipé du premier élément cité,
+  // ou du nœud annoncé par le script s'il est cité plus tard).
+  if (groups[0].atMs > scene.startMs) {
+    const early = groups[0].atMs - scene.startMs < CAMERA_MIN_HOLD_MS || !fallback.length;
+    if (early) groups[0].atMs = scene.startMs;
+    else groups.unshift({ atMs: scene.startMs, ids: fallback });
+  }
+
+  const targets: CameraTarget[] = [];
+  for (const g of groups) {
+    const frame = frameForRegion(focusRegion(diagram, g.ids), layout, box);
+    const prev = targets[targets.length - 1];
+    if (prev && frameContains(prev.frame, focusRegion(diagram, g.ids), layout, box) && frame.scale <= prev.frame.scale + 0.05) {
+      // Déjà dans le cadre : pas de mouvement, seul le spotlight change.
+      targets.push({ atMs: g.atMs, frame: prev.frame, focusIds: g.ids, step: true });
+      continue;
+    }
+    targets.push({ atMs: g.atMs, frame, focusIds: g.ids, step: targets.length > 0 });
+  }
+  return targets;
 }
 
 /**
@@ -248,7 +487,9 @@ export function diagramKey(scene: StoryboardScene): string | null {
 export function diagramOversample(scenes: readonly StoryboardScene[], url: string): number {
   let max = 1;
   for (const s of scenes) {
-    if (s.diagramUrl === url && s.cameraMotion) max = Math.max(max, s.cameraMotion.fromScale, s.cameraMotion.toScale);
+    if (s.diagramUrl !== url || !s.cameraMotion) continue;
+    const cam = s.visualType === "diagram" ? capCamera(s.cameraMotion, COURSE_MAX_SCALE)! : s.cameraMotion;
+    max = Math.max(max, cam.fromScale, cam.toScale);
   }
   return Math.min(2, max * (1 + CAMERA_DRIFT));
 }
@@ -386,4 +627,41 @@ export function renderKey(
   }
   const hook = sb.hookEndMs !== undefined && hookVisible(sb.hookEndMs, t) ? 1 : 0;
   return `${w}|${wordDone ? 1 : 0}|${si}|${step}|${hook}`;
+}
+
+// ---------------------------------------------------------------------------
+// Navigation dans le temps (barre de progression déplaçable)
+// ---------------------------------------------------------------------------
+
+/** Saut des flèches gauche / droite (ordinateur). */
+export const SEEK_STEP_MS = 5000;
+
+/**
+ * Instant visé par le doigt sur la barre segmentée (un segment par scène, de
+ * largeur proportionnelle à sa durée, séparés par de petits espaces) : la
+ * position dans le segment touché donne la position dans la scène.
+ */
+export function scrubTimeAt(
+  scenes: readonly Pick<StoryboardScene, "startMs" | "endMs">[],
+  rects: readonly ({ left: number; right: number } | null)[],
+  clientX: number,
+  totalMs: number,
+): number {
+  const max = Math.max(0, totalMs - 1);
+  let best: { i: number; d: number } | null = null;
+  for (let i = 0; i < scenes.length; i++) {
+    const r = rects[i];
+    if (!r) continue;
+    if (clientX >= r.left && clientX <= r.right) {
+      best = { i, d: 0 };
+      break;
+    }
+    const d = clientX < r.left ? r.left - clientX : clientX - r.right;
+    if (!best || d < best.d) best = { i, d };
+  }
+  if (!best) return 0;
+  const r = rects[best.i]!;
+  const s = scenes[best.i];
+  const frac = clamp((clientX - r.left) / Math.max(1, r.right - r.left), 0, 1);
+  return clamp(s.startMs + frac * (s.endMs - s.startMs), 0, max);
 }

@@ -167,18 +167,24 @@ lecteur : GeneratedDiagram({ diagram, frame, tMs }) → <svg>, caméra = viewBox
 ingest-chapter ──batchTrigger──▶ generate-episode (un concept, file generate-episode, 5 en parallèle)
     ├─ contexte : résumé du concept, texte natif de ses pages (/page-text sur les lots), ≤ 6 schémas (WebP joints)
     ├─ script Gemini QUALITY (Zod) : 150–210 mots annotés [affiché|prononcé], accroche ≤ 12 mots,
-    │  4 à 7 scènes (diagram + caméra focusX/focusY, kinetic_text, comparison_card), quiz à 4 choix
+    │  4 à 7 scènes (diagram + caméra focusBox [ymin, xmin, ymax, xmax], kinetic_text, comparison_card), quiz à 4 choix
     ├─ toSsmlUnits() : un mot affiché = un fragment SSML (<sub alias> selon les règles de S.3)
-    ├─ gcp-worker /tts : <mark> par mot, requêtes ≤ 4 500 octets coupées en fin de phrase,
-    │  v1beta1 LINEAR16 + SSML_MARK, PCM concaténé et timepoints décalés, MP3 mono 64 kbps (ffmpeg)
-    │  └─ seuils de S.3 recalculés (marks ≥ 98 %, monotonie, ≤ 2 mots < 50 ms) → repli TTS_FALLBACK si échec
+    ├─ gcp-worker /tts, selon la voix :
+    │  • Chirp 3 HD (défaut, voix expressive) : une requête v1 par phrase (4 en parallèle) ; début/fin
+    │    de parole mesurés sur le signal = ancres exactes, pauses internes rattachées aux virgules,
+    │    mots interpolés au prorata des syllabes ; silences recadrés (≈ 0,40 s perçus entre phrases)
+    │  • Neural2 : <mark> par mot, requêtes ≤ 4 500 octets, v1beta1 LINEAR16 + SSML_MARK
+    │  PCM concaténé, MP3 mono 64 kbps (ffmpeg)
+    │  └─ seuils recalculés (ancres ≥ 98 %, monotonie, mots < 50 ms) → repli TTS_FALLBACK (neural2) si échec
     ├─ MP3 → R2 courses/<id>/episodes/<ep>/<version>.mp3, caractères TTS → ai_usage (palier gratuit déduit)
     └─ storyboard_json v1.1 (scènes calées sur les mots, displaySegments, wordTimings, quiz mélangé) → episodes ready
 ```
 
 - **Contrat** : `apps/web/src/lib/storyboard/types.ts` (`GeneratedStoryboard` v1.1, importable côté client pour la phase 3).
 - **Prononciation** : `apps/web/src/lib/tts/ssml.ts` (`toSsmlUnits`, `toSsml`, `findUnannotatedTerms`), tests sur les cas de S.3 (ATP, 5', 7,8, 37 °C, 10⁻⁶ mol/L). Les termes non annotés (sigles, nombres, unités) sont signalés dans `episodes.metrics`.
-- **TTS** : `apps/web/src/lib/tts/adapter.ts` — `GoogleNeural2Provider` (défaut), `GoogleWavenetProvider` (`TTS_FALLBACK=wavenet`) ; `ScribeAlignedProvider` et `ElevenLabsV4TurboProvider` restent désactivés (S.3 validé). L'authentification Google ne quitte pas Cloud Run.
+- **TTS** : `apps/web/src/lib/tts/adapter.ts` — `GoogleChirp3HdProvider` (défaut, `TTS_VOICE=fr-FR-Chirp3-HD-Laomedeia`), `GoogleNeural2Provider` (repli `TTS_FALLBACK=neural2`, intonation plate), `GoogleWavenetProvider` (`TTS_FALLBACK=wavenet`) ; `TTS_SPEAKING_RATE` règle le débit. `ScribeAlignedProvider` et `ElevenLabsV4TurboProvider` restent désactivés. L'authentification Google ne quitte pas Cloud Run.
+- **Caméra** (`apps/web/src/lib/player/timeline.ts`, `cameraPlans`) : sur un schéma généré, elle suit la narration — à chaque élément cité, elle cadre cet élément et tout ce qu'il relie (les deux bouts de chaque flèche), le spotlight suit le même élément ; sur un schéma du cours, vue d'ensemble tenue 0,9 s puis zoom ≤ 1,8 sur la boîte `focusBox` donnée par Gemini.
+- **Navigation** : la barre de progression se déplace au doigt (aperçu en direct, reprise au relâcher), flèches gauche / droite = ±5 s sur ordinateur.
 - **Relance** : une seule capsule générée par concept (index unique partiel) ; `POST /api/episodes/<id>/regenerate` la régénère.
 - **Contrôle** : `/courses/<id>` liste les capsules ; `/episodes/<id>` les lit (sous-titres karaoké, 1x / 1,25x / 1,5x, visuels, quiz) et affiche les contrôles : mots, accroche < 5 s, seuils de S.3, termes non annotés, coût.
 - Migration : `pnpm db:migrate` applique `0003_episodes_generation.sql` (`episodes.metrics`, `episodes.error`, index unique `episodes_generated_concept_uq`).
