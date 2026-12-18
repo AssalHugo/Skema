@@ -212,6 +212,8 @@ const TtsResult = z.object({
   ssml_bytes_per_request: z.array(z.number().int()),
   billable_chars: z.number().int(),
   billable_chars_without_marks: z.number().int(),
+  // Chirp 3 HD, mode paragraphe : secondes d'audio envoyées à Speech-to-Text (alignement forcé).
+  align_billed_seconds: z.number().nonnegative().default(0),
   latency_ms: z.number().int(),
   verdict: z
     .object({

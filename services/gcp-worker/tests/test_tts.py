@@ -200,8 +200,10 @@ def test_page_text(client, fake_r2, tmp_path):
 
 WORD_S = 0.25
 COMMA_PAUSE_S = 0.2
+SENTENCE_PAUSE_S = 0.3
 LEAD_SILENCE_S = 0.2
 TAIL_SILENCE_S = 0.35
+CLIPS: dict[bytes, list[tuple[str, float, float]]] = {}  # clip simulé → mots (texte affiché, début, fin)
 
 
 def tone(seconds: float, amp: int = 8000) -> bytes:
@@ -219,20 +221,32 @@ def silence(seconds: float) -> bytes:
 def fake_chirp(monkeypatch):
     """Simule Chirp 3 HD : 0,2 s de silence, 0,25 s par mot, 0,2 s de pause après une virgule, 0,35 s de fin."""
     calls: list[dict] = []
+    spoken = CLIPS
+    spoken.clear()
 
     def fake_request(body, timeout=120, endpoint=tts.ENDPOINT):
         calls.append({"body": body, "endpoint": endpoint})
         assert "<mark" not in body["input"]["ssml"]
         text = re.sub(r"<[^>]+>", " ", body["input"]["ssml"]).split()
         pcm = silence(LEAD_SILENCE_S)
+        words = []
         for w in text:
+            t = len(pcm) / 2 / SR
             pcm += tone(WORD_S)
+            words.append((w, t, t + WORD_S))
             if w.endswith(","):
                 pcm += silence(COMMA_PAUSE_S)
+            elif w.endswith((".", "?", "!")) and w is not text[-1]:
+                pcm += silence(SENTENCE_PAUSE_S)  # fin de phrase interne (mode paragraphe)
         pcm += silence(TAIL_SILENCE_S)
+        spoken[pcm] = words
         return {"audioContent": base64.b64encode(pcm).decode()}
 
+    def no_stt(body, timeout=120):
+        raise tts.TtsError("STT 403 : API désactivée")
+
     monkeypatch.setattr(tts, "synthesize_request", fake_request)
+    monkeypatch.setattr(tts, "recognize_request", no_stt)
     monkeypatch.setattr(tts, "encode_mp3", lambda pcm, sr, kbps: b"ID3fake")
     return calls
 
@@ -296,7 +310,8 @@ def test_spoken_form_uses_alias():
     assert tts.syllables("a té pé") == 3
 
 
-def test_chirp_endpoint_sentence_by_sentence(client, fake_chirp):
+def test_chirp_endpoint_sentence_by_sentence(client, fake_chirp, monkeypatch):
+    monkeypatch.setenv("TTS_CHIRP_MODE", "sentence")
     res = client.post("/tts", json={"units": chirp_units(), "voice": "fr-FR-Chirp3-HD-Leda"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -328,3 +343,84 @@ def test_chirp_passes_speaking_rate_when_set(client, fake_chirp):
     res = client.post("/tts", json={"units": chirp_units(), "voice": "fr-FR-Chirp3-HD-Leda", "speaking_rate": 1.1})
     assert res.status_code == 200, res.text
     assert all(c["body"]["audioConfig"]["speakingRate"] == 1.1 for c in fake_chirp)
+
+
+# ---------------------------------------------------------------------------
+# Chirp 3 HD : mode paragraphe, alignement forcé par Speech-to-Text
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_stt(monkeypatch, fake_chirp):
+    """STT parfait sur le texte affiché : rend chaque mot du clip avec ses vrais instants."""
+    stt_calls: list[dict] = []
+
+    def recognize(body, timeout=120):
+        stt_calls.append(body)
+        pcm = base64.b64decode(body["audio"]["content"])
+        words = CLIPS[pcm]
+        return {
+            "results": [
+                {"alternatives": [{"words": [{"word": w.strip(",.?"), "startTime": f"{s:.3f}s", "endTime": f"{e:.3f}s"} for w, s, e in words]}]}
+            ]
+        }
+
+    monkeypatch.setattr(tts, "recognize_request", recognize)
+    return stt_calls
+
+
+def test_paragraph_groups_merge_sentences_up_to_word_cap():
+    us = [tts.Unit(u["word"], u["ssml"]) for u in chirp_units()]
+    assert tts.paragraph_groups(us) == [list(range(11))]
+    assert tts.paragraph_groups(us, max_words=7) == [[0, 1, 2, 3, 4, 5, 6], [7, 8, 9, 10]]
+
+
+def test_norm_tokens_and_alignment_tolerate_spelling_and_apostrophes():
+    assert tts.norm_tokens("L’ATP, élevé-là") == ["l", "atp", "eleve", "la"]
+    words = [tts.Unit("l'ATP", "<sub alias=\"l'a té pé\">l'ATP</sub>"), tts.Unit("manque.", "manque.")]
+    spans = tts.align_words(words, [("la", 0.0, 0.2), ("té", 0.2, 0.4), ("p", 0.4, 0.5), ("manque", 0.5, 0.9)])
+    assert spans[0] == pytest.approx((0.0, 0.5))
+    assert spans[1] == pytest.approx((0.5, 0.9))
+
+
+def test_chirp_paragraph_uses_stt_word_times(client, fake_stt):
+    res = client.post("/tts", json={"units": chirp_units(), "voice": "fr-FR-Chirp3-HD-Leda"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["requests"] == 1  # trois phrases, une seule requête : intonation suivie
+    assert len(fake_stt) == 1
+    cfg = fake_stt[0]["config"]
+    assert cfg["enableWordTimeOffsets"] and cfg["languageCode"] == "fr-FR"
+    assert cfg["speechContexts"][0]["phrases"] == ["l'a té pé"]
+    align = body["verdict"]["alignment"]
+    assert align["method"] == "stt" and align["mode"] == "paragraph"
+    assert body["align_billed_seconds"] > 0
+    t = body["word_timings"]
+    assert [w["word"] for w in t] == [u["word"] for u in chirp_units()]
+    # Les mots reconnus gardent l'instant mesuré par STT (moins le silence de tête coupé).
+    cut = LEAD_SILENCE_S - tts.LEAD_S
+    pourquoi = LEAD_SILENCE_S + 5 * WORD_S + COMMA_PAUSE_S + SENTENCE_PAUSE_S
+    assert t[5]["start_ms"] == pytest.approx((pourquoi - cut) * 1000, abs=2)
+    assert t[5]["exact"]
+    # « l'ATP » : texte reconnu (« l atp ») ≠ alias prononcé (« l a té pé »), retrouvé quand même.
+    atp = LEAD_SILENCE_S + 9 * WORD_S + COMMA_PAUSE_S + 2 * SENTENCE_PAUSE_S
+    assert t[9]["exact"]
+    assert t[9]["start_ms"] == pytest.approx((atp - cut) * 1000, abs=2)
+    # Parole continue : le mot court jusqu'au suivant.
+    assert t[9]["end_ms"] == t[10]["start_ms"]
+    assert body["verdict"]["ok"], body["verdict"]
+
+
+def test_chirp_paragraph_falls_back_to_acoustic_when_stt_fails(client, fake_chirp):
+    res = client.post("/tts", json={"units": chirp_units(), "voice": "fr-FR-Chirp3-HD-Leda"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    align = body["verdict"]["alignment"]
+    assert align["method"] == "acoustic"
+    assert "403" in align["errors"][0]
+    assert body["align_billed_seconds"] == 0
+    starts = [w["start_ms"] for w in body["word_timings"]]
+    assert starts == sorted(starts)
+    # La pause de fin de phrase sert d'ancre acoustique : « Pourquoi » démarre après elle.
+    assert body["word_timings"][5]["exact"]
+    assert body["verdict"]["ok"], body["verdict"]

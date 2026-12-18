@@ -17,7 +17,8 @@ SA_NAME="gcp-worker"
 
 APIS=(
   generativelanguage.googleapis.com # Gemini API
-  texttospeech.googleapis.com       # Cloud TTS (Neural2 + marks, v1beta1)
+  texttospeech.googleapis.com       # Cloud TTS (Chirp 3 HD ; Neural2 + marks, v1beta1)
+  speech.googleapis.com             # Speech-to-Text v1 : horodatage des mots de Chirp 3 HD
   youtube.googleapis.com            # YouTube Data API v3
   run.googleapis.com                # Cloud Run (gcp-worker)
   artifactregistry.googleapis.com   # images du worker

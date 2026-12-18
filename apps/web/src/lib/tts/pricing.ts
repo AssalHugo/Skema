@@ -46,3 +46,15 @@ export function ttsMarginalCostUsd(voice: string, chars: number, monthToDateChar
   const freeLeft = Math.max(0, freeCharsPerMonth - monthToDateChars);
   return (Math.max(0, chars - freeLeft) / 1e6) * usdPerMillion;
 }
+
+/**
+ * Speech-to-Text v1 (reconnaissance synchrone, modèle standard `latest_long`) :
+ * alignement forcé des mots du mode paragraphe Chirp 3 HD. Tarif le plus haut
+ * de la page officielle (0,024 $/min, journalisation des données désactivée non
+ * comprise), sans les 60 min gratuites : prudent. À revérifier sur la page des tarifs.
+ */
+export const STT_USD_PER_MINUTE = 0.024;
+
+export function sttListCostUsd(seconds: number): number {
+  return (Math.max(0, seconds) / 60) * STT_USD_PER_MINUTE;
+}

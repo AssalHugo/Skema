@@ -9,6 +9,9 @@ set -euo pipefail
 REGION="${REGION:-europe-west1}"
 SERVICE="${SERVICE:-gcp-worker}"
 TTS_VOICE="${TTS_VOICE:-fr-FR-Chirp3-HD-Laomedeia}"
+# Chirp 3 HD : paragraph (plusieurs phrases par requête, mots datés par Speech-to-Text)
+# ou sentence (une requête par phrase, ancres acoustiques, sans STT).
+TTS_CHIRP_MODE="${TTS_CHIRP_MODE:-paragraph}"
 # Hôtes autorisés pour les URL pré-signées (lecture/écriture R2), un seul suffixe
 # ou plusieurs séparés par « ; » (ex. "r2.cloudflarestorage.com;files.exemple.fr").
 ALLOWED_URL_HOSTS="${ALLOWED_URL_HOSTS:-r2.cloudflarestorage.com}"
@@ -36,7 +39,7 @@ gcloud run deploy "$SERVICE" \
   --source="$ROOT/services/gcp-worker" \
   --service-account="gcp-worker@${PROJECT_ID}.iam.gserviceaccount.com" \
   --set-secrets="GCP_WORKER_SECRET=gcp-worker-secret:latest" \
-  --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}|TTS_VOICE=${TTS_VOICE}|ALLOWED_URL_HOSTS=${ALLOWED_URL_HOSTS//;/,}" \
+  --set-env-vars="^|^GOOGLE_CLOUD_PROJECT=${PROJECT_ID}|TTS_VOICE=${TTS_VOICE}|TTS_CHIRP_MODE=${TTS_CHIRP_MODE}|ALLOWED_URL_HOSTS=${ALLOWED_URL_HOSTS//;/,}" \
   --port=8080 \
   --cpu=1 --memory=2Gi \
   --concurrency=4 --timeout=600 \

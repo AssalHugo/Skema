@@ -18,7 +18,7 @@ import { budgetEnv, DEFAULT_NEURAL2_VOICE, ttsEnv } from "@/lib/env";
 import { assertWithinBudget, computeTtsQuotaStatus, monthStartUtc } from "@/lib/ai/budget";
 import type { WordTimestamp } from "@/lib/storyboard/types";
 import { synthesizeSpeech, WorkerError, type TtsResult } from "@/lib/worker/client";
-import { ttsListCostUsd, ttsMarginalCostUsd, voiceFamily } from "./pricing";
+import { sttListCostUsd, ttsListCostUsd, ttsMarginalCostUsd, voiceFamily } from "./pricing";
 import { toSsmlUnits, type SsmlUnit } from "./ssml";
 
 export interface TTSRequest {
@@ -46,6 +46,8 @@ export interface TTSResult {
   /** Caractères facturables estimés (SSML envoyé, marks comprises). */
   billableChars: number;
   billableCharsWithoutMarks: number;
+  /** Secondes facturées par Speech-to-Text pour dater les mots (Chirp 3 HD, mode paragraphe). */
+  alignBilledSeconds?: number;
   requests: number;
   latencyMs: number;
   verdict: TTSVerdict | null;
@@ -125,6 +127,7 @@ function toResult(provider: string, units: SsmlUnit[], res: TtsResult): TTSResul
     voice: res.voice,
     billableChars: res.billable_chars,
     billableCharsWithoutMarks: res.billable_chars_without_marks,
+    alignBilledSeconds: res.align_billed_seconds,
     requests: res.requests,
     latencyMs: res.latency_ms,
     verdict: res.verdict && {
@@ -268,7 +271,9 @@ function failCount(r: TTSResult): number {
 async function logTtsUsage(result: TTSResult, ctx: TTSUsageContext): Promise<number> {
   const family = voiceFamily(result.voice);
   // Prudent : prix catalogue si la consommation du mois ne peut pas être lue.
-  let costUsd = ttsListCostUsd(result.voice, result.billableChars);
+  // Alignement forcé (STT) : compté au prix catalogue, sans palier gratuit (prudent).
+  const sttUsd = sttListCostUsd(result.alignBilledSeconds ?? 0);
+  let costUsd = ttsListCostUsd(result.voice, result.billableChars) + sttUsd;
   try {
     const db = getDb();
     const monthStart = monthStartUtc();
@@ -283,7 +288,7 @@ async function logTtsUsage(result: TTSResult, ctx: TTSUsageContext): Promise<num
         ),
       );
     const monthToDate = Number(row?.chars ?? 0);
-    costUsd = ttsMarginalCostUsd(result.voice, result.billableChars, monthToDate);
+    costUsd = ttsMarginalCostUsd(result.voice, result.billableChars, monthToDate) + sttUsd;
     const quota = computeTtsQuotaStatus({
       voice: result.voice,
       usedChars: monthToDate + result.billableChars,
@@ -308,6 +313,8 @@ async function logTtsUsage(result: TTSResult, ctx: TTSUsageContext): Promise<num
         ttsProvider: result.provider,
         charsWithoutMarks: result.billableCharsWithoutMarks,
         listCostUsd: ttsListCostUsd(result.voice, result.billableChars),
+        alignBilledSeconds: result.alignBilledSeconds ?? 0,
+        sttCostUsd: sttUsd,
         monthToDateChars: monthToDate,
         freeTierWarning: quota.warning,
         freeTierRatio: Math.round(quota.ratio * 1000) / 1000,
