@@ -50,7 +50,7 @@ cd services/gcp-worker && python -m venv .venv && .venv/bin/pip install -r requi
 
 ## Mise en place des services (une fois)
 
-1. **GCP** : `BILLING_ACCOUNT=… PROJECT_ID=skema-prod ./infra/gcp/bootstrap.sh` crée `skema-prod` et `skema-dev` sur la même facturation, active Generative Language, Cloud TTS, YouTube Data v3, Cloud Run (+ Artifact Registry, Cloud Build, Secret Manager), crée les budgets avec alertes (qui **ne plafonnent pas** les dépenses), le compte de service `gcp-worker` et le secret `gcp-worker-secret`. Puis `PROJECT_ID=skema-prod ./infra/gcp/deploy-worker.sh`.
+1. **GCP** : `BILLING_ACCOUNT=… PROJECT_ID=skema-prod ./infra/gcp/bootstrap.sh` crée `skema-prod` et `skema-dev` sur la même facturation, active Generative Language, Cloud TTS, Speech-to-Text (horodatage des mots Chirp), YouTube Data v3, Cloud Run (+ Artifact Registry, Cloud Build, Secret Manager), crée les budgets avec alertes (qui **ne plafonnent pas** les dépenses), le compte de service `gcp-worker` et le secret `gcp-worker-secret`. Puis `PROJECT_ID=skema-prod ./infra/gcp/deploy-worker.sh`.
 2. **Neon** : créer le projet (région `eu-central-1`), copier la chaîne *pooled* dans `DATABASE_URL`, puis `pnpm db:migrate`.
 3. **Cloudflare R2** : bucket `skema`, domaine personnalisé → `R2_PUBLIC_BASE_URL`, jeton API « Object Read & Write » limité au bucket → `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`. Règle CORS du bucket (uploads pré-signés depuis le navigateur) :
    ```json
@@ -170,13 +170,19 @@ ingest-chapter ──batchTrigger──▶ generate-episode (un concept, file ge
     │  4 à 7 scènes (diagram + caméra focusBox [ymin, xmin, ymax, xmax], kinetic_text, comparison_card), quiz à 4 choix
     ├─ toSsmlUnits() : un mot affiché = un fragment SSML (<sub alias> selon les règles de S.3)
     ├─ gcp-worker /tts, selon la voix :
-    │  • Chirp 3 HD (défaut, voix expressive) : une requête v1 par phrase (4 en parallèle) ; début/fin
-    │    de parole mesurés sur le signal = ancres exactes, pauses internes rattachées aux virgules,
-    │    mots interpolés au prorata des syllabes ; silences recadrés (≈ 0,40 s perçus entre phrases)
+    │  • Chirp 3 HD (défaut, voix expressive), TTS_CHIRP_MODE côté worker :
+    │    – paragraph (défaut) : phrases regroupées par ≤ 55 mots, une requête v1 par groupe (4 en
+    │      parallèle) pour une intonation suivie ; chaque mot daté par alignement forcé
+    │      (Speech-to-Text v1 speech:recognize, enableWordTimeOffsets, alias en speechContexts),
+    │      mots non reconnus interpolés entre deux mots reconnus ; si STT échoue ou retrouve < 70 %
+    │      des mots d'un groupe, ce groupe est daté par ancres acoustiques (ci-dessous)
+    │    – sentence : une requête par phrase ; début/fin de parole mesurés sur le signal = ancres
+    │      exactes, pauses internes rattachées aux virgules, mots interpolés au prorata des syllabes
+    │    silences de tête et de fin recadrés (≈ 0,40 s perçus entre deux requêtes)
     │  • Neural2 : <mark> par mot, requêtes ≤ 4 500 octets, v1beta1 LINEAR16 + SSML_MARK
     │  PCM concaténé, MP3 mono 64 kbps (ffmpeg)
     │  └─ seuils recalculés (ancres ≥ 98 %, monotonie, mots < 50 ms) → repli TTS_FALLBACK (neural2) si échec
-    ├─ MP3 → R2 courses/<id>/episodes/<ep>/<version>.mp3, caractères TTS → ai_usage (palier gratuit déduit)
+    ├─ MP3 → R2 courses/<id>/episodes/<ep>/<version>.mp3, caractères TTS (palier gratuit déduit) + secondes STT → ai_usage
     └─ storyboard_json v1.1 (scènes calées sur les mots, displaySegments, wordTimings, quiz mélangé) → episodes ready
 ```
 
