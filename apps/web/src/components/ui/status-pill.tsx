@@ -18,7 +18,7 @@ function pillSpec(kind: StatusKind, status: string, progress?: StatusProgress): 
   switch (kind) {
     case "course":
       if (status === "processing") return { tone: "warning", icon: "spinner", label: "Lecture du cours…" };
-      if (status === "failed") return { tone: "danger", icon: "alert", label: "Lecture impossible" };
+      if (status === "failed") return { tone: "danger", icon: "alert", label: "Import échoué" };
       return null;
     case "chapter":
       if (status === "pending") return { tone: "neutral", icon: "dashed", label: "À générer" };

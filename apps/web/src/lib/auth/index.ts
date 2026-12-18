@@ -10,6 +10,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
+import { connection } from "next/server";
 import { getDb, schema } from "@/lib/db";
 import { authEnv } from "@/lib/env";
 import { isEmailAllowed } from "./allowlist";
@@ -86,6 +87,9 @@ export function getAuth(): Auth {
 export async function getSession() {
   // headers() d'abord : marque la route comme dynamique avant toute lecture de secret.
   const requestHeaders = await headers();
+  // Puis connection() : sans elle, un préchargement partiel peut évaluer la suite pendant le
+  // prérendu, et Next coupe alors la requête base de Better Auth (HANGING_PROMISE_REJECTION).
+  await connection();
   const session = await getAuth().api.getSession({ headers: requestHeaders });
   if (session && !isEmailAllowed(session.user.email, authEnv().ALLOWED_EMAILS)) {
     return null;

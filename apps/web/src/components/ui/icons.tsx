@@ -110,6 +110,13 @@ export const IconInfo = make(
   </>,
   "IconInfo",
 );
+export const IconTrash = make(
+  <>
+    <path d="M4 7h16M10 11v6M14 11v6" />
+    <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7" />
+  </>,
+  "IconTrash",
+);
 export const IconRefresh = make(
   <>
     <path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" />

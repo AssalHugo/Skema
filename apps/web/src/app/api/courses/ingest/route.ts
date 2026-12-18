@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { HttpError, parseJson, withUser } from "@/lib/api/http";
 import { getDb, schema } from "@/lib/db";
+import { COURSE_LAUNCH_ERROR } from "@/lib/courses";
 import { MAX_UPLOAD_BYTES, titleFromFilename, uploadExtension } from "@/lib/ingest/uploads";
 import { headObject, userObjectPrefix } from "@/lib/storage/r2";
 import type { ingestCourse } from "@/trigger/ingest-course";
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
       console.error("[ingest] déclenchement Trigger.dev impossible", err);
       await db
         .update(schema.courses)
-        .set({ status: "failed", error: "Déclenchement de l'ingestion impossible" })
+        .set({ status: "failed", error: COURSE_LAUNCH_ERROR })
         .where(eq(schema.courses.id, courseId));
       throw new HttpError(502, "Ingestion non lancée (Trigger.dev indisponible)");
     }
