@@ -172,7 +172,7 @@ ingest-chapter ──batchTrigger──▶ generate-episode (un concept, file ge
     ├─ gcp-worker /tts, selon la voix :
     │  • Chirp 3 HD (défaut, voix expressive) : une requête v1 par phrase (4 en parallèle) ; début/fin
     │    de parole mesurés sur le signal = ancres exactes, pauses internes rattachées aux virgules,
-    │    mots interpolés au prorata des syllabes ; silences recadrés (0,28 s entre phrases)
+    │    mots interpolés au prorata des syllabes ; silences recadrés (≈ 0,40 s perçus entre phrases)
     │  • Neural2 : <mark> par mot, requêtes ≤ 4 500 octets, v1beta1 LINEAR16 + SSML_MARK
     │  PCM concaténé, MP3 mono 64 kbps (ffmpeg)
     │  └─ seuils recalculés (ancres ≥ 98 %, monotonie, mots < 50 ms) → repli TTS_FALLBACK (neural2) si échec

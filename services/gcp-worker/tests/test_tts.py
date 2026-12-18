@@ -254,6 +254,32 @@ def test_sentence_groups_split_at_sentence_end():
     assert tts.sentence_groups(us) == [[0, 1, 2, 3, 4], [5, 6], [7, 8, 9, 10]]
 
 
+def _groups(text: str) -> list[str]:
+    us = [tts.Unit(w, w) for w in text.split()]
+    return [" ".join(us[i].word for i in g) for g in tts.sentence_groups(us)]
+
+
+def test_sentence_groups_keep_abbreviations_and_lowercase_continuations():
+    assert _groups("M. Dupont arrive. cf. la figure 2. Fin") == ["M. Dupont arrive. cf. la figure 2.", "Fin"]
+    assert _groups("Sauf que… tout change. Et là ?") == ["Sauf que… tout change.", "Et là ?"]
+    assert _groups("J. Watson et F. Crick. Voilà.") == ["J. Watson et F. Crick.", "Voilà."]
+    # Ponctuation détachée : la coupe se fait après le guillemet fermant, pas avant.
+    assert _groups("« Pourquoi ? » demande-t-il. « Pourquoi ? » Parce que.") == [
+        "« Pourquoi ? » demande-t-il.",
+        "« Pourquoi ? »",
+        "Parce que.",
+    ]
+    # Dernier mot sans ponctuation : il forme quand même un groupe.
+    assert _groups("Une phrase. sans fin") == ["Une phrase. sans fin"]
+
+
+def test_speech_bounds_keep_soft_word_endings():
+    """Une consonne finale faible (≈ -28 dB du pic) compte encore comme parole."""
+    pcm = silence(0.2) + tone(0.5) + tone(0.1, amp=320) + silence(0.4)
+    b = tts.speech_bounds(pcm, SR)
+    assert b.end_s == pytest.approx(0.8, abs=0.02)
+
+
 def test_speech_bounds_find_onset_end_and_inner_pause():
     pcm = silence(0.2) + tone(0.5) + silence(0.2) + tone(0.3) + silence(0.4)
     b = tts.speech_bounds(pcm, SR)

@@ -64,14 +64,22 @@ VOWEL_GROUP_RE = re.compile(r"[aeiouyàâäéèêëîïôöùûüÿœæ]+", re.I
 
 # Mode phrase par phrase (Chirp 3 HD).
 FRAME_S = 0.01  # analyse d'énergie par trames de 10 ms
-SILENCE_RATIO = 0.05  # trame silencieuse : énergie RMS < 5 % du pic de la phrase (≈ -26 dB)
+# Seuil bas (≈ -30 dB) : les fins douces (« -s », « -f », souffle) restent comptées comme parole.
+SILENCE_RATIO = 0.03  # trame silencieuse : énergie RMS < 3 % du pic de la phrase
 SILENCE_FLOOR = 120  # … et sous ce plancher absolu (bruit de fond du LINEAR16)
 INNER_PAUSE_MIN_S = 0.09  # pause interne retenue comme ancre potentielle
 LEAD_S = 0.04  # marge gardée avant l'attaque de la phrase
-TAIL_S = 0.08  # marge gardée après sa dernière syllabe
-SENTENCE_GAP_S = 0.28  # silence inséré entre deux phrases (rythme soutenu, format court)
-QUESTION_GAP_S = 0.36  # un peu plus après « ? » et « ! » (le temps de l'effet)
+TAIL_S = 0.14  # marge gardée après sa dernière syllabe (décroissance des consonnes finales)
+# Silence inséré entre deux phrases, en plus de TAIL_S + LEAD_S (≈ 0,40 s de pause perçue).
+SENTENCE_GAP_S = 0.22
+QUESTION_GAP_S = 0.30  # un peu plus après « ? » et « ! » (le temps de l'effet)
 PARALLEL_REQUESTS = 4
+# Abréviations suivies d'un point qui ne terminent pas la phrase (comparées en minuscules).
+ABBREVIATIONS = frozenset(
+    "m. mm. mme. mmes. mlle. mlles. dr. pr. me. st. ste. cf. ex. p. pp. vol. fig. chap. éd. env. "
+    "art. n°. no. av. apr. j.-c. c.-à-d. resp. tél. min. max. approx.".split()
+)
+INITIAL_RE = re.compile(r"^[A-ZÀ-Ý]\.$")  # initiale : « J. Watson »
 
 
 class TtsError(Exception):
@@ -425,13 +433,48 @@ def synthesize_marks(
 # ---------------------------------------------------------------------------
 
 
+def ends_sentence(units: list[Unit], i: int) -> bool:
+    """Vraie fin de phrase : ponctuation finale, hors abréviation et hors suite en minuscule.
+
+    Couper au mauvais endroit casse l'intonation (chaque requête Chirp repart à zéro)
+    et insère un silence au milieu d'une phrase : « M. Dupont », « cf. la figure »,
+    « Sauf que… tout change », « « Pourquoi ? » demande-t-il ».
+    """
+    if _is_opening(units[i].word):
+        return False  # « « » ouvre la phrase suivante, il ne termine rien
+    if i < len(units) - 1 and not _has_alnum(units[i + 1].word) and not _is_opening(units[i + 1].word):
+        return False  # ponctuation détachée qui suit (« ? », « » ») : la décision lui revient
+    # Mot porteur, en remontant la ponctuation détachée : « Pourquoi ? » → « Pourquoi ».
+    k, text = i, units[i].word
+    while k > 0 and not _has_alnum(units[k].word):
+        k -= 1
+        text = units[k].word + " " + text
+    if not SENTENCE_END_RE.search(text):
+        return False
+    if i == len(units) - 1:
+        return True
+    bare = units[k].word.lstrip("«“\"'(").rstrip("»”\"')")
+    if bare.lower() in ABBREVIATIONS or INITIAL_RE.match(bare):
+        return False
+    nxt = units[i + 1].word.lstrip("«“\"'(—–- ")
+    return not (nxt[:1].isalpha() and nxt[:1].islower())
+
+
+def _has_alnum(word: str) -> bool:
+    return any(c.isalnum() for c in word)
+
+
+def _is_opening(word: str) -> bool:
+    return not _has_alnum(word) and word.startswith(("«", "“", "‘", "("))
+
+
 def sentence_groups(units: list[Unit], safe_bytes: int = SAFE_REQUEST_BYTES) -> list[list[int]]:
     """Index des mots de chaque phrase ; une phrase trop longue est recoupée (proposition, puis mot)."""
     groups: list[list[int]] = []
     cur: list[int] = []
     for i, u in enumerate(units):
         cur.append(i)
-        if SENTENCE_END_RE.search(u.word) or i == len(units) - 1:
+        if ends_sentence(units, i) or i == len(units) - 1:
             groups.append(cur)
             cur = []
     out: list[list[int]] = []
@@ -569,6 +612,7 @@ def sentence_word_timings(words: list[Unit], bounds: SpeechBounds) -> list[tuple
 def _sentence_gap(last_word: str, is_last: bool) -> float:
     if is_last:
         return 0.0
+    # last_word peut finir par de la ponctuation détachée : « Pourquoi ? » ».
     return QUESTION_GAP_S if re.search(r"[?!]\W*$", last_word) else SENTENCE_GAP_S
 
 
@@ -628,7 +672,7 @@ def synthesize_sentences(
                     "exact": ex,
                 }
             )
-        gap = _sentence_gap(words[-1].word, gi == len(groups) - 1)
+        gap = _sentence_gap(" ".join(w.word for w in words[-3:]), gi == len(groups) - 1)
         pcm_parts.append(clip + b"\x00\x00" * int(gap * sample_rate))
         offset_s += len(clip) / bytes_per_s + int(gap * sample_rate) / sample_rate
 
