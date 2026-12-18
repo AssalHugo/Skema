@@ -1,6 +1,7 @@
 "use client";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
   IconPlay,
   IconRefresh,
   IconSparkles,
+  IconTrash,
   IconUpload,
   IconYoutube,
 } from "@/components/ui/icons";
@@ -76,6 +78,7 @@ function transitionText(c: Chapter): string | null {
 
 export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev: boolean }) {
   const toast = useToast();
+  const router = useRouter();
   const [data, setData] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [batchMode, setBatchMode] = useState(false);
@@ -83,6 +86,8 @@ export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev:
   const [announcement, setAnnouncement] = useState("");
   const [flashIds, setFlashIds] = useState<ReadonlySet<string>>(() => new Set());
   const [confirm, setConfirm] = useState<{ id: string; title: string } | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const prevStatus = useRef(new Map(initial.chapters.map((c) => [c.id, c.status] as const)));
   const pollFailing = useRef(false);
   const { course, chapters } = data;
@@ -167,6 +172,25 @@ export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev:
     if (!confirm) return;
     await generate(confirm.id, true, confirm.title);
     setConfirm(null);
+  }
+
+  async function removeCourse() {
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/courses/${course.id}`, { method: "DELETE" });
+      if (res.ok || res.status === 404) {
+        toast.show({ text: `${course.title} a été supprimé.` });
+        router.replace("/courses");
+        router.refresh();
+        return;
+      }
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      toast.show({ text: body?.error ?? "La suppression a échoué. Réessaie dans un instant.", tone: "danger" });
+    } catch {
+      toast.show({ text: "Impossible de joindre le serveur. Vérifie ta connexion et réessaie.", tone: "danger" });
+    }
+    setDeleting(false);
+    setDeleteOpen(false);
   }
 
   const totalEpisodes = chapters.reduce((n, c) => n + c.episodes.length, 0);
@@ -273,6 +297,7 @@ export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev:
             ) : course.status === "failed" ? (
               <Alert
                 tone="danger"
+                title={course.failure === "launch" ? "L'analyse n'a pas démarré" : "Document illisible"}
                 action={
                   <Link href="/upload" className={buttonClass({ variant: "primary" })}>
                     <IconUpload size={20} aria-hidden />
@@ -280,7 +305,9 @@ export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev:
                   </Link>
                 }
               >
-                {"Je n'ai pas réussi à lire ce document. Essaie de le réexporter en PDF, puis réimporte-le."}
+                {course.failure === "launch"
+                  ? "Le serveur n'a pas pu lancer la lecture de ce document (panne passagère, ton fichier n'y est pour rien). Réimporte-le : ça devrait passer."
+                  : "Je n'ai pas réussi à lire ce document. Essaie de le réexporter en PDF, puis réimporte-le."}
               </Alert>
             ) : (
               <ol className="flex flex-col gap-3">
@@ -305,6 +332,12 @@ export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev:
                   </motion.li>
                 ))}
               </ol>
+            )}
+            {course.status !== "processing" && (
+              <Button variant="ghost" size="sm" className="self-start text-danger" onClick={() => setDeleteOpen(true)}>
+                <IconTrash size={16} aria-hidden />
+                Supprimer ce cours
+              </Button>
             )}
           </section>
         </div>
@@ -352,6 +385,17 @@ export function CourseView({ initial, isDev }: { initial: CourseOverview; isDev:
         confirmLabel="Régénérer"
         loading={confirm ? Boolean(submitting[confirm.id]) : false}
         loadingLabel="Relance…"
+      />
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={() => void removeCourse()}
+        title={`Supprimer ce cours${NNBSP}?`}
+        text="Le document, ses chapitres et ses capsules seront définitivement effacés, ainsi que ta progression sur ce cours."
+        confirmLabel="Supprimer"
+        loading={deleting}
+        loadingLabel="Suppression…"
       />
     </>
   );

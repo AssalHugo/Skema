@@ -6,6 +6,20 @@ import { feedEnv } from "@/lib/env";
 
 const { courses, chapters, concepts, courseDiagrams, episodes, userProgress } = schema;
 
+/** Erreur posée sur un cours quand la tâche d'ingestion n'a pas pu être déclenchée. */
+export const COURSE_LAUNCH_ERROR = "Déclenchement de l'ingestion impossible";
+
+/**
+ * Cause d'échec affichable à toutes et tous (contrairement à `error`, réservé aux devs) :
+ * `launch` = l'analyse n'a pas pu démarrer (panne passagère), `read` = le document n'a pas été lu.
+ */
+export type CourseFailure = "launch" | "read";
+
+export function courseFailure(status: string, error: string | null): CourseFailure | null {
+  if (status !== "failed") return null;
+  return error === COURSE_LAUNCH_ERROR ? "launch" : "read";
+}
+
 export type ChapterMetrics = {
   figures?: number;
   cropped?: number;
@@ -182,7 +196,7 @@ export async function getCourseOverview(userId: string, courseId: string) {
   const nDiagrams = byChapter(diagramCounts);
 
   return {
-    course,
+    course: { ...course, failure: courseFailure(course.status, course.error) },
     chapters: rows.map(({ batches, metrics, ...c }) => ({
       ...c,
       pages: c.pageEnd - c.pageStart + 1,
@@ -201,3 +215,43 @@ export async function getCourseOverview(userId: string, courseId: string) {
 }
 
 export type CourseOverview = NonNullable<Awaited<ReturnType<typeof getCourseOverview>>>;
+
+export type DeleteCourseResult = { deleted: true; r2Keys: string[] } | { deleted: false; reason: "not_found" | "busy" };
+
+/**
+ * Supprime un cours et tout ce qui en dépend (chapitres, concepts, schémas, capsules : FK en
+ * cascade). Refusé pendant une analyse en cours, pour ne pas laisser une tâche écrire dans le
+ * vide. Renvoie les clés R2 du cours, que l'appelant efface ensuite.
+ */
+export async function deleteCourse(userId: string, courseId: string): Promise<DeleteCourseResult> {
+  const db = getDb();
+  const course = await db.query.courses.findFirst({
+    where: and(eq(courses.id, courseId), eq(courses.userId, userId)),
+    columns: { status: true, sourceR2Key: true, pdfR2Key: true },
+  });
+  if (!course) return { deleted: false, reason: "not_found" };
+  if (course.status === "processing") return { deleted: false, reason: "busy" };
+
+  const [chapterRows, diagramRows, audioRows] = await Promise.all([
+    db
+      .select({ status: chapters.status, batches: chapters.batches })
+      .from(chapters)
+      .where(eq(chapters.courseId, courseId)),
+    db.select({ key: courseDiagrams.r2ImageKey }).from(courseDiagrams).where(eq(courseDiagrams.courseId, courseId)),
+    db.select({ key: episodes.audioR2Key }).from(episodes).where(eq(episodes.courseId, courseId)),
+  ]);
+  if (chapterRows.some((c) => c.status === "processing")) return { deleted: false, reason: "busy" };
+
+  const removed = await db
+    .delete(courses)
+    .where(and(eq(courses.id, courseId), eq(courses.userId, userId), sql`${courses.status} <> 'processing'`))
+    .returning({ id: courses.id });
+  if (!removed.length) return { deleted: false, reason: "busy" };
+
+  const keys = new Set<string>([course.sourceR2Key]);
+  if (course.pdfR2Key) keys.add(course.pdfR2Key);
+  for (const c of chapterRows) for (const b of c.batches) if (b.r2Key) keys.add(b.r2Key);
+  for (const d of diagramRows) keys.add(d.key);
+  for (const a of audioRows) if (a.key) keys.add(a.key);
+  return { deleted: true, r2Keys: [...keys] };
+}

@@ -20,7 +20,34 @@ const MSG = {
   empty: "Ce fichier est vide.",
   tooBig: `Fichier trop lourd${NBSP}: 300${NBSP}Mo maximum. Tu peux l'exporter en PDF compressé.`,
   interrupted: "L'envoi a été interrompu. Vérifie ta connexion et réessaie.",
+  session: "Ta session a expiré. Reconnecte-toi, puis réessaie.",
+  rejected: "Ce fichier n'a pas été accepté. Vérifie son format et sa taille, puis réessaie.",
+  storage: "Le stockage a refusé le fichier. Réessaie dans quelques minutes.",
+  server: "Le serveur n'a pas pu préparer l'envoi. Réessaie dans quelques minutes.",
+  launch: "Ton fichier est bien arrivé, mais le serveur n'a pas pu lancer sa lecture. Réessaie dans quelques minutes.",
 } as const;
+
+/** Réponse HTTP en erreur (serveur ou stockage), par opposition à une coupure réseau. */
+class StatusError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Message affiché selon l'étape (0 = envoi, 1 = lecture) et la cause : sans statut HTTP,
+ * c'est la connexion ; sinon le serveur a répondu, et la connexion n'y est pour rien.
+ */
+function submitErrorText(err: unknown, step: number, fromStorage: boolean): string {
+  if (!(err instanceof StatusError)) return MSG.interrupted;
+  if (fromStorage) return MSG.storage;
+  if (err.status === 401) return MSG.session;
+  if (err.status < 500) return MSG.rejected;
+  return step === 1 ? MSG.launch : MSG.server;
+}
 
 /** PUT direct vers R2 avec suivi de progression (fetch ne l'expose pas). */
 function putWithProgress(url: string, headers: Record<string, string>, file: File, onProgress: (pct: number) => void) {
@@ -32,7 +59,7 @@ function putWithProgress(url: string, headers: Record<string, string>, file: Fil
     xhr.onload = () =>
       xhr.status >= 200 && xhr.status < 300
         ? resolve()
-        : reject(new Error(`Envoi refusé par le stockage (${xhr.status})`));
+        : reject(new StatusError(`Envoi refusé par le stockage (${xhr.status})`, xhr.status));
     xhr.onerror = () => reject(new Error("Envoi interrompu (réseau ou CORS du bucket R2)"));
     xhr.send(file);
   });
@@ -45,7 +72,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `Erreur ${res.status}`);
+  if (!res.ok) throw new StatusError(data.error ?? `Erreur ${res.status}`, res.status);
   return data;
 }
 
@@ -79,13 +106,16 @@ export function UploadForm() {
     setFailedStep(null);
     setProgress(0);
     let step = 0;
+    let fromStorage = false;
     try {
       setPhase("uploading");
       const upload = await postJson<{ url: string; key: string; headers: Record<string, string> }>(
         "/api/courses/upload-url",
         { filename: file.name, size: file.size },
       );
+      fromStorage = true;
       await putWithProgress(upload.url, upload.headers, file, setProgress);
+      fromStorage = false;
       step = 1;
       setPhase("registering");
       const { courseId } = await postJson<{ courseId: string }>("/api/courses/ingest", {
@@ -96,7 +126,7 @@ export function UploadForm() {
     } catch (err) {
       // Le détail technique (R2, Trigger.dev…) reste dans la console : à l'écran, une consigne claire.
       console.error("[upload]", err);
-      setSubmitError(MSG.interrupted);
+      setSubmitError(submitErrorText(err, step, fromStorage));
       setFailedStep(step);
       setPhase("idle");
     }
