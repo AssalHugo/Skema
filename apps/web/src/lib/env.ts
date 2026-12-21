@@ -41,7 +41,7 @@ export const r2Env = lazy(
 export const geminiEnv = lazy(
   z.object({
     GEMINI_API_KEY: z.string().min(1),
-    GEMINI_MODEL_QUALITY: emptyToUndefined(z.string().min(1).default("gemini-4-hydrogen")),
+    GEMINI_MODEL_QUALITY: emptyToUndefined(z.string().min(1).default("gemini-4-helium")),
     GEMINI_MODEL_BULK: emptyToUndefined(z.string().min(1).default("gemini-3.8-flash")),
     GEMINI_MODEL_LITE: emptyToUndefined(z.string().min(1).default("gemini-3.5-flash-lite")),
     GEMINI_MODEL_IMAGE: emptyToUndefined(z.string().min(1).default("gemini-nano-banana-3")),
@@ -53,7 +53,7 @@ export const illustrationEnv = lazy(
     AI_ILLUSTRATIONS_ENABLED: emptyToUndefined(
       z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
     ),
-    AI_ILLUSTRATIONS_MAX_PER_EPISODE: emptyToUndefined(z.coerce.number().int().min(0).max(5).default(2)),
+    AI_ILLUSTRATIONS_MAX_PER_EPISODE: emptyToUndefined(z.coerce.number().int().min(0).max(5).default(1)),
   }),
 );
 

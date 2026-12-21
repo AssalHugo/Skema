@@ -15,6 +15,9 @@ export const GEMINI_BATCH_DISCOUNT = 0.5;
 
 export function geminiPrice(model: string, at: Date = new Date()): Price | undefined {
   switch (model) {
+    // 4 Helium succède à 4 Hydrogen au même tarif (moins de tokens de sortie à tâche égale).
+    case "gemini-4-helium":
+    case "gemini-helium":
     case "gemini-4-hydrogen":
       return { input: 1.5, output: 7.5 };
     case "gemini-3.8-flash":
