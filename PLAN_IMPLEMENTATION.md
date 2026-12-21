@@ -225,7 +225,7 @@ Ne sont testées **que** les briques de la stack retenue. Chaque test a des seui
 2. Gemini Batch pour les ingestions non urgentes (−50 %).
 3. Suivi du palier gratuit TTS (caractères/mois, par famille de voix) et alerte à 80 %.
 4. Répétition espacée : `next_review_at` (SM-2 simplifié).
-5. Au 01/01/2027 : `GEMINI_MODEL_BULK=gemini-4-hydrogen`.
+5. Au 01/01/2027 : `GEMINI_MODEL_BULK=gemini-4-helium`.
 
 **Terminé quand** : aucune ressource fixe payante, coûts journalisés, alertes testées.
 

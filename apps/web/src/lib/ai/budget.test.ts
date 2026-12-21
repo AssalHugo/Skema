@@ -23,6 +23,11 @@ describe("garde-fou budgétaire (phase 5)", () => {
     assert.equal(batch, 4.5);
   });
 
+  it("facture gemini-4-helium au tarif de gemini-4-hydrogen", () => {
+    assert.deepEqual(geminiPrice("gemini-4-helium"), geminiPrice("gemini-4-hydrogen"));
+    assert.deepEqual(geminiPrice("gemini-helium"), { input: 1.5, output: 7.5 });
+  });
+
   it("bascule la promo gemini-3.8-flash au 01/01/2027", () => {
     const before = geminiPrice("gemini-3.8-flash", new Date("2026-12-31T23:59:59Z"));
     const after = geminiPrice("gemini-3.8-flash", new Date("2027-01-01T00:00:00Z"));

@@ -116,7 +116,7 @@ function mapGeminiFigures(data: z.infer<typeof GeminiFigures>): DetectedFigure[]
 export async function detectFiguresGemini(file: GeminiFileRef, ctx: DetectionContext): Promise<DetectionResult> {
   const res = await generateStructured(GeminiFigures, {
     task: "ingest.figures",
-    // S.2 : validé avec gemini-4-hydrogen en thinking « medium » (= rôle quality).
+    // S.2 : validé avec gemini-4-hydrogen en thinking « medium » (rôle quality, désormais gemini-4-helium).
     tier: "quality",
     contents: [filePart(file), figuresPrompt(ctx.discipline)],
     courseId: ctx.courseId,

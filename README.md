@@ -67,7 +67,7 @@ cd services/gcp-worker && python -m venv .venv && .venv/bin/pip install -r requi
 - **Suivi du palier gratuit TTS** : `logTtsUsage()` et `GET /api/budget` calculent la consommation mensuelle par famille de voix (`neural2`, `wavenet`, `standard`, `chirp3-hd`) et signalent dès `TTS_FREE_TIER_WARN_RATIO` (80 % par défaut) dans les logs, dans `ai_usage.metadata.freeTierWarning` et sur `/`.
 - **Gemini Batch (−50 %)** : `generateStructuredBatch()` et `detectFiguresGeminiBatch()` pour les ingestions non urgentes (`GEMINI_BATCH_MODE=ingest`, `?batch=1` ou case à cocher sur `/courses/<id>`).
 - **Répétition espacée (SM-2 simplifié)** : `src/lib/feed/sm2.ts` et `POST /api/progress` calculent `review_count`, `interval_days`, `ease_factor` et `next_review_at` (migration `0006_spaced_repetition.sql`) ; `getFeedForUser()` place les révisions dues (`next_review_at <= now()`) en tête du feed.
-- **Bascule au 01/01/2027** : `resolveModel("bulk")` bascule automatiquement de `gemini-3.8-flash` vers `GEMINI_MODEL_QUALITY` (`gemini-4-hydrogen`) à la fin de la promo, en plus de la variable `GEMINI_MODEL_BULK`.
+- **Bascule au 01/01/2027** : `resolveModel("bulk")` bascule automatiquement de `gemini-3.8-flash` vers `GEMINI_MODEL_QUALITY` (`gemini-4-helium`) à la fin de la promo, en plus de la variable `GEMINI_MODEL_BULK`.
 
 ### Phase 5 — critères de fin
 
